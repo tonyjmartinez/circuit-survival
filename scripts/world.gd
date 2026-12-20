@@ -7,10 +7,14 @@ extends Node3D
 ## race direction) and helpers for distances/tangents along it.
 
 const ROAD_WIDTH := 14.0
+## City-block circuit: corners of a grid route (travel order), each rounded
+## with a short fillet so it drives like 90-degree street corners.
 const LOOP_CTRL := [
-	Vector2(-70, -40), Vector2(30, -40), Vector2(100, -72), Vector2(126, -150),
-	Vector2(92, -232), Vector2(0, -258), Vector2(-92, -236), Vector2(-132, -160), Vector2(-116, -82),
+	Vector2(50, -35.4), Vector2(50, -80), Vector2(120, -80), Vector2(120, -170),
+	Vector2(60, -170), Vector2(60, -250), Vector2(-40, -250), Vector2(-40, -200),
+	Vector2(-120, -200), Vector2(-120, -120), Vector2(-160, -120), Vector2(-160, -35.4),
 ]
+const CORNER_R := 14.0
 const START_LINE := Vector3(-30, 0, -35.4)  # on the spline; race goes +x here
 const START_LINE_2D := Vector2(-30, -35.4)
 
@@ -23,7 +27,7 @@ var _keepout: Array = []  # [Vector2 center, radius]
 
 func _ready() -> void:
 	_rng.seed = 2026
-	_loop2 = _sample_closed(LOOP_CTRL, 2.0)
+	_loop2 = _sample_streets(LOOP_CTRL, CORNER_R, 2.0)
 	for p in _loop2:
 		loop.append(Vector3(p.x, 0, p.y))
 	start_idx = nearest_index(START_LINE)
@@ -40,23 +44,34 @@ func _ready() -> void:
 
 # --- Track math ---------------------------------------------------------------
 
-static func _catmull(p0: Vector2, p1: Vector2, p2: Vector2, p3: Vector2, t: float) -> Vector2:
-	var t2 := t * t
-	var t3 := t2 * t
-	return 0.5 * ((2.0 * p1) + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3)
-
-
-func _sample_closed(pts: Array, step: float) -> PackedVector2Array:
-	var out := PackedVector2Array()
+func _sample_streets(pts: Array, r: float, step: float) -> PackedVector2Array:
+	# Dense polyline: straight runs between corners, quadratic-bezier fillets
+	# (tangent points r before/after each corner) at the corners.
+	var dense := PackedVector2Array()
 	var n := pts.size()
 	for i in range(n):
-		var p0: Vector2 = pts[(i - 1 + n) % n]
-		var p1: Vector2 = pts[i]
-		var p2: Vector2 = pts[(i + 1) % n]
-		var p3: Vector2 = pts[(i + 2) % n]
-		var steps := maxi(2, int(p1.distance_to(p2) / step))
-		for s in range(steps):
-			out.append(_catmull(p0, p1, p2, p3, float(s) / steps))
+		var p: Vector2 = pts[(i - 1 + n) % n]
+		var c: Vector2 = pts[i]
+		var q: Vector2 = pts[(i + 1) % n]
+		var a := c - (c - p).normalized() * r
+		var b := c + (q - c).normalized() * r
+		for k in range(8):
+			var t := k / 8.0
+			dense.append(a.lerp(c, t).lerp(c.lerp(b, t), t))
+		dense.append(b)
+	# Resample at an even step so indices map to distance.
+	var out := PackedVector2Array()
+	var carry := 0.0
+	var m := dense.size()
+	for i in range(m):
+		var u := dense[i]
+		var v := dense[(i + 1) % m]
+		var seg := u.distance_to(v)
+		var d := carry
+		while d < seg:
+			out.append(u.lerp(v, d / seg))
+			d += step
+		carry = d - seg
 	return out
 
 

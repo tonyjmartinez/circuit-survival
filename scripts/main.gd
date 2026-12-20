@@ -265,11 +265,11 @@ func _define_spots() -> void:
 	_add_spot("ramp_big", "ramp", Vector3(-82, 0, 5), west, 12.0, 4.0, 7.0, 6)
 	_add_spot("boost_track", "boost", Vector3(22, 0, -38.6), Vector3(1, 0, 0), 5.0, 0.0, 9.0, 4)
 	# Track pieces: rivals get no turbo off these, you do.
-	var i: int = world.nearest_index(Vector3(-45, 0, -247))
+	var i: int = world.nearest_index(Vector3(120, 0, -128))
 	_add_spot("jump_track", "ramp", world.point_at(i), world.tangent_at(i), 10.0, 1.5, 13.0, 8)
-	i = world.nearest_index(Vector3(-128, 0, -120))
+	i = world.nearest_index(Vector3(-120, 0, -165))
 	_add_spot("jump_track2", "ramp", world.point_at(i), world.tangent_at(i), 10.0, 1.6, 13.0, 7)
-	i = world.nearest_index(Vector3(50, 0, -250))
+	i = world.nearest_index(Vector3(15, 0, -250))
 	_add_spot("boost_track2", "boost", world.point_at(i), world.tangent_at(i), 5.0, 0.0, 9.0, 5)
 
 
@@ -713,8 +713,8 @@ func cancel_race(reason: String) -> void:
 # --- Events ----------------------------------------------------------------
 
 func _on_crash(impact: float) -> void:
-	cam.shake = clampf(impact / 18.0, 0.15, 0.6)
-	Sfx.play("crash", linear_to_db(clampf(impact / 15.0, 0.4, 1.0)))
+	cam.shake = clampf(impact / 30.0, 0.05, 0.35)
+	Sfx.play("crash", linear_to_db(clampf(impact / 25.0, 0.12, 0.55)))
 
 
 func _on_landed(t: float) -> void:

@@ -123,7 +123,8 @@ func _build_effects() -> void:
 	streams["land"] = _synth(0.4, func(t: float, s: Dictionary) -> float:
 		return _tone(s, maxf(110.0 - 160.0 * t, 40.0)) * exp(-t * 9.0) * 0.9 + _noise_lp(s, 0.3) * exp(-t * 30.0) * 0.5)
 	streams["crash"] = _synth(0.6, func(t: float, s: Dictionary) -> float:
-		return _noise_lp(s, 0.5) * exp(-t * 7.0) * 0.9 + _tone(s, 70.0) * exp(-t * 12.0) * 0.6)
+		# Muffled body thud rather than a noise blast.
+		return _noise_lp(s, 0.12) * exp(-t * 16.0) * 0.8 + _tone(s, maxf(90.0 - 120.0 * t, 45.0)) * exp(-t * 11.0) * 0.55)
 	streams["pop"] = _synth(0.55, func(t: float, s: Dictionary) -> float:
 		var sweep: float = _tone(s, 300.0 + 2600.0 * minf(t, 0.12)) * exp(-t * 10.0) * 0.6
 		var sparkle := 0.0

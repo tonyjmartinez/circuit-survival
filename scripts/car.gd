@@ -78,6 +78,7 @@ var _skid_i := 0
 var _skid_timer := 0.0
 var _audio: AudioStreamPlayer
 var _road_idx := -1
+var _engine_load := 0.0
 var _road_tick := 0
 var _screech: AudioStreamPlayer
 
@@ -257,11 +258,17 @@ func _build_audio() -> void:
 	# Pre-rendered loops pitched by speed: no per-sample script work at runtime
 	# (the old generator cost ~22k GDScript iterations/s per car, brutal on web).
 	if _engine_wav == null:
+		# Smooth harmonic stack + half-order rumble (like a 4-cylinder), no saw
+		# buzz. 420 samples = 2 firing cycles = 1 rumble cycle -> seamless.
 		var e := PackedFloat32Array()
-		e.resize(210 * 40)
+		e.resize(420 * 20)
+		var phases := [0.0, 1.3, 2.1, 0.7, 2.9, 1.8, 0.4]
 		for i in range(e.size()):
-			var ph := fmod(i / 210.0, 1.0)
-			e[i] = (sin(ph * TAU) * 0.6 + (ph * 2.0 - 1.0) * 0.25) * 0.9
+			var ph := i / 210.0
+			var v := sin(TAU * ph * 0.5) * 0.35  # rumble
+			for k in range(1, 7):
+				v += sin(TAU * ph * k + phases[k]) * 0.55 / pow(k, 1.4)
+			e[i] = v * 0.7
 		_engine_wav = _loop_wav(e)
 		var n := PackedFloat32Array()
 		n.resize(11025)
@@ -300,10 +307,18 @@ func _process(_dt: float) -> void:
 	if _audio == null:
 		return
 	var speed := absf(forward_speed)
-	var freq := 55.0 + speed * 4.2 + (18.0 if driver_active and Game.is_gas() else 0.0)
+	var gas := driver_active and Game.is_gas()
+	# Load: high only while really pulling (gas, below top speed, or boosting).
+	var load := 0.0
+	if gas:
+		load = clampf(1.25 - speed / maxf(top_speed, 1.0), 0.0, 1.0)
+	if boost_time > 0.0:
+		load = 1.0
+	_engine_load = move_toward(_engine_load, load, _dt * (3.0 if load > _engine_load else 1.5))
+	var freq := 42.0 + speed * 3.4 + _engine_load * 14.0
 	_audio.pitch_scale = freq / ENGINE_BASE_HZ
-	_audio.volume_db = -80.0 if not driver_active else -27.0
-	_screech.volume_db = -36.0 if sliding and driver_active else -80.0
+	_audio.volume_db = -80.0 if not driver_active else lerpf(-37.0, -25.0, _engine_load)
+	_screech.volume_db = -42.0 if sliding and driver_active else -80.0
 
 
 # --- Ground height from ramps -----------------------------------------------
@@ -515,13 +530,26 @@ func _physics_process(dt: float) -> void:
 	var pre := Vector2(velocity.x, velocity.z).length()
 	move_and_slide()
 	var post := Vector2(velocity.x, velocity.z).length()
-	if get_slide_collision_count() > 0 and pre - post > 7.0 and _crash_cooldown <= 0.0:
-		var n := get_slide_collision(0).get_normal()
+	if get_slide_collision_count() > 0 and pre - post > 4.0 and _crash_cooldown <= 0.0:
+		var col := get_slide_collision(0)
+		var n := col.get_normal()
 		n.y = 0.0
-		if n.length() > 0.1:
-			velocity += n.normalized() * minf(pre - post, 10.0) * 0.4
-		_crash_cooldown = 0.5
-		crashed.emit(pre - post)
+		var hit_car := col.get_collider() is CharacterBody3D
+		if hit_car:
+			# Car-to-car: a soft nudge. Keep most of your speed, no bounce-back.
+			var hv2 := Vector3(velocity.x, 0, velocity.z)
+			if hv2.length() > 1.0:
+				hv2 = hv2.normalized() * maxf(hv2.length(), pre * 0.75)
+				velocity = Vector3(hv2.x, velocity.y, hv2.z)
+			if n.length() > 0.1:
+				velocity += n.normalized() * 0.6
+			_crash_cooldown = 0.6
+			crashed.emit((pre - post) * 0.35)
+		elif pre - post > 7.0:
+			if n.length() > 0.1:
+				velocity += n.normalized() * minf(pre - post, 10.0) * 0.15
+			_crash_cooldown = 0.5
+			crashed.emit(pre - post)
 
 	# Air time
 	var now_air := not is_on_floor() and not _on_ramp and global_position.y > 0.25
