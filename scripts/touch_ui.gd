@@ -42,8 +42,8 @@ func _buttons() -> Dictionary:
 	var s := size
 	var b := {}
 	if mode == "car":
-		b["gas"] = [Vector2(s.x - 130, s.y - 135), 85.0, "GAS", Color(0.85, 0.85, 0.85)]
-		b["ebrake"] = [Vector2(s.x - 310, s.y - 85), 62.0, "E-BRAKE", Game.AMBER]
+		b["gas"] = [Vector2(s.x - 130, s.y - 135), 85.0, "GAS", Game.MINT]
+		b["ebrake"] = [Vector2(s.x - 310, s.y - 85), 62.0, "DRIFT", Game.PINK]
 		if action_label != "":
 			b["action"] = [Vector2(s.x - 110, s.y - 320), 52.0, action_label, Color(0.85, 0.85, 0.85)]
 	return b
@@ -122,7 +122,7 @@ func _draw() -> void:
 		var r: float = b[key][1]
 		var col: Color = b[key][3]
 		var down: bool = key in held
-		draw_circle(c, r, Color(0, 0, 0, 0.35) if not down else Color(col, 0.35))
+		draw_circle(c, r, Color(1, 1, 1, 0.18) if not down else Color(col, 0.35))
 		draw_arc(c, r, 0, TAU, 48, Color(col, 0.8), 3.0, true)
 		var fs := 16 if r > 60 else 13
 		draw_string(font, c + Vector2(-r, fs * 0.35), b[key][2],

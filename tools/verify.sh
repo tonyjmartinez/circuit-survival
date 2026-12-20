@@ -32,7 +32,7 @@ screenshots() { # native GL render of staged scenes (catches shader errors); nee
   command -v xvfb-run >/dev/null || { echo "xvfb-run missing, skipped"; return 0; }
   timeout 180 xvfb-run -a -s "-screen 0 1280x720x24" "$GODOT" --rendering-driver opengl3 --resolution 1280x720 \
     res://tests/screenshots.tscn -- "$PWD/build/shots" 2>&1 | tee "$LOG/shots.raw"
-  ! grep -qE "SCRIPT ERROR|SHADER ERROR" "$LOG/shots.raw" && test -s build/shots/street_run.png
+  ! grep -qE "SCRIPT ERROR|SHADER ERROR" "$LOG/shots.raw" && test -s build/shots/race_start.png
 }
 
 step parse parse_check

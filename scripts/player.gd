@@ -1,38 +1,40 @@
 extends CharacterBody3D
-## On-foot character. Moves relative to the camera's yaw.
+## On-foot character: a round little driver with a big helmet. Moves
+## relative to the camera's yaw and bobs while walking.
 
 const SPEED := 7.5
 const GRAVITY := 25.0
 
 var cam_yaw := 0.0
+var _vis: Node3D
+var _bob := 0.0
 
 
 func _ready() -> void:
 	var cs := CollisionShape3D.new()
 	var shape := CapsuleShape3D.new()
-	shape.radius = 0.35
-	shape.height = 1.8
+	shape.radius = 0.4
+	shape.height = 1.6
 	cs.shape = shape
-	cs.position = Vector3(0, 0.9, 0)
+	cs.position = Vector3(0, 0.8, 0)
 	add_child(cs)
 
-	var hoodie := Game.mat(Color(0.22, 0.24, 0.18), 0.95)
-	var jeans := Game.mat(Color(0.1, 0.12, 0.18), 0.9)
-	var skin := Game.mat(Color(0.55, 0.4, 0.3), 0.7)
-	Game.box(self, Vector3(0.22, 0.85, 0.24), Vector3(-0.13, 0.43, 0), jeans)
-	Game.box(self, Vector3(0.22, 0.85, 0.24), Vector3(0.13, 0.43, 0), jeans)
-	Game.box(self, Vector3(0.56, 0.65, 0.32), Vector3(0, 1.17, 0), hoodie)
-	Game.box(self, Vector3(0.16, 0.6, 0.18), Vector3(-0.36, 1.15, 0), hoodie)
-	Game.box(self, Vector3(0.16, 0.6, 0.18), Vector3(0.36, 1.15, 0), hoodie)
-	var head := MeshInstance3D.new()
-	var sm := SphereMesh.new()
-	sm.radius = 0.16
-	sm.height = 0.34
-	head.mesh = sm
-	head.material_override = skin
-	head.position = Vector3(0, 1.66, 0)
-	add_child(head)
-	Game.box(self, Vector3(0.38, 0.2, 0.36), Vector3(0, 1.72, 0.04), hoodie)  # hood
+	_vis = Node3D.new()
+	add_child(_vis)
+	var suit := Game.mat(Game.ORANGE, 0.6)
+	var white := Game.mat(Color(1, 1, 1), 0.4)
+	var skin := Game.mat(Color(1.0, 0.82, 0.68), 0.7)
+	var dark := Game.mat(Color(0.15, 0.12, 0.2))
+	var body := Game.sphere(_vis, 0.42, Vector3(0, 0.62, 0), suit, true)
+	body.scale = Vector3(1.0, 1.1, 0.9)
+	for x in [-0.18, 0.18]:
+		Game.sphere(_vis, 0.13, Vector3(x, 0.15, 0), dark, true)
+		Game.sphere(_vis, 0.11, Vector3(x * 2.6, 0.7, 0), suit, true)
+	Game.sphere(_vis, 0.42, Vector3(0, 1.38, 0), white, true)  # helmet
+	Game.sphere(_vis, 0.3, Vector3(0, 1.33, -0.17), skin)       # face
+	for x in [-0.11, 0.11]:
+		Game.sphere(_vis, 0.05, Vector3(x, 1.38, -0.44), dark)
+	Game.box(_vis, Vector3(0.86, 0.1, 0.5), Vector3(0, 1.62, -0.05), Game.mat(Game.ORANGE))  # stripe
 
 
 func _physics_process(dt: float) -> void:
@@ -49,3 +51,8 @@ func _physics_process(dt: float) -> void:
 	move_and_slide()
 	if dir.length() > 0.1:
 		rotation.y = lerp_angle(rotation.y, atan2(-dir.x, -dir.z), 1.0 - exp(-12.0 * dt))
+		_bob += dt * 14.0
+	else:
+		_bob = lerpf(_bob, round(_bob / PI) * PI, 1.0 - exp(-10.0 * dt))
+	_vis.position.y = absf(sin(_bob)) * 0.12
+	_vis.rotation.z = sin(_bob) * 0.08

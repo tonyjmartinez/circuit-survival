@@ -1,41 +1,41 @@
 # Circuit Survival — MVP checklist
 
 **"Worth sharing"** = a stranger can open the link (or install the APK), get
-the hook within a minute — *racing is how you survive; what you win builds your
-base, and your base makes you a better racer* — and want to play a few loops
-on phone or desktop.
+the hook within a minute — *race toy cars for planks, build your own stunt
+park, launch off what you built* — and want to play a few loops on phone or
+desktop.
 
 Run `GODOT=/path/to/godot4.3 tools/verify.sh` for the automated checks.
 Each mechanic gets a step in `tests/autopilot_test.gd` (or a new test there).
 
-## Core loop
-- [x] Drive an arcade pickup truck with e-brake slides (keyboard + touch)
-- [x] Street run through a city grid: roll out of the yard to start, 4 corners, timed, medals
-- [x] Lumber lies on the course; driving through it fills the truck bed (racing line vs. loot)
-- [x] Hard crashes spill planks onto the road (can be picked back up)
-- [x] Finish = stop on the UNLOAD pad in your yard: planks fly onto the stash, auto hop-out
-- [x] Auto get-in by walking to the driver door; exit button / auto at the pad
-- [x] Build fence by standing at an outline (planks fly from the stash), saved progress
-- [ ] More than one material (e.g. wood + scrap + circuits), different races pay different materials
-- [ ] Garage: build after the fence; unlocks car upgrades (speed / grip / boost)
-- [ ] Upgrades visibly change race performance (the loop "closes")
-- [ ] 2–3 race tracks/events unlocked by base progress
-- [ ] Survival pressure: something threatens the base (e.g. night raids / storms damaging fences) so racing is needed to keep up, not just to grow
-- [ ] Rival(s) on track (ghost of best lap or simple AI) so races feel like races
+## Core loop (v0.3 "cute stunts")
+- [x] Cute sunny toy town: one curbed circuit beside your yard, few buildings, round trees
+- [x] Driving feel: grip-limited steering, smoothed input, drift on e-brake, body roll/squash, skid marks + smoke, off-road slowdown
+- [x] Races are obvious: big RACE arch, pink beacon + start box, compass arrow, HUD goal
+- [x] Rival cars: 3 named AI racers (rubber-banded), 3-2-1 countdown, 2 laps, POS/LAP HUD
+- [x] Planks by finishing place (8/5/3/2)
+- [x] Building = stunts: stop on a blue plate to build ramps and boost pads (blueprint ghost, flying planks, pop + confetti)
+- [x] Ramps launch the car; air time pays bonus planks; boost pads fire
+- [x] Track pieces too: a boost on the start straight and a jump on the back straight (rivals use them)
+- [x] Hop out (E / HOP OUT), walk back into the yellow door ring to hop in
+- [x] Progress saves (planks, builds, wins, best time)
+- [ ] More build pieces: loop-de-loop, half pipe, bouncy pad, garage with paint jobs
+- [ ] Upgrades bought with planks (speed / grip / boost) so racing gets easier as the park grows
+- [ ] A second race (reverse direction or a dirt track) unlocked by builds
+- [ ] Stunt challenges (land a 2 s jump, chain boost→ramp→ramp) for extra planks
 
 ## Feel & presentation
-- [x] Gritty night city look (sodium lights, wet asphalt, lit windows, scrapyard base)
-- [x] Subtle, small HUD text
+- [x] Subtle, small HUD text; big text only for countdown/place
+- [x] Procedural engine hum + tyre screech (player car)
 - [x] Works on web (desktop) and Android landscape
-- [ ] Sound: engine, drift, checkpoint, build, music loop
-- [ ] Juice: speed lines/particles, camera shake on impacts, checkpoint pop
-- [ ] First-time onboarding that explains the loop in ~30s
+- [ ] Music loop, build/landing sounds
+- [ ] First-time onboarding beyond the hints
 - [ ] Simple title/pause menu with reset progress (beyond F9)
 
 ## Shipping
 - [x] Public web build on Cloudflare (`circuit-survival.ajosephmartinez.workers.dev`)
 - [x] Debug APK build
-- [x] One-command verify script (parse, autopilot loop, web + Android export, web smoke)
+- [x] One-command verify script (parse, autopilot loop, web + Android export, web smoke, screenshots)
 - [ ] Release-signed APK with a persistent keystore (needs Tony: keep a key safe)
 - [ ] Worker serving `main` after merge (needs Tony: merge, then set `GIT_REF=main`)
 - [ ] Real-device pass on a phone + tablet (needs Tony)

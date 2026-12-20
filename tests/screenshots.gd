@@ -12,40 +12,46 @@ func _ready() -> void:
 		out_dir = args[0]
 	DirAccess.make_dir_recursive_absolute(out_dir)
 	Game.reset_progress()
-	Game.wood = 16
-	Game.fences_built[0] = true
-	Game.fences_built[7] = true
+	Game.planks = 7
+	Game.races_run = 1
+	Game.built["boost_park"] = true
+	Game.built["ramp_small"] = true
 	main = load("res://main.tscn").instantiate()
 	add_child(main)
 
 func shot(name: String) -> void:
 	get_viewport().get_texture().get_image().save_png(out_dir.path_join(name + ".png"))
 
-func _process(_dt: float) -> void:
+func place(pos: Vector3, yaw: float) -> void:
+	main.car.global_transform = Transform3D(Basis(Vector3.UP, yaw), pos)
+	main.cam.yaw = yaw
+	main.cam.snap()
+
+func _physics_process(_dt: float) -> void:
 	frame += 1
 	match frame:
-		30:
-			main._exit_car()
+		20:
+			place(Vector3(0, 0.05, -3), 0.0)
 		60:
-			main.player.global_position = Vector3(-8, 0.1, -10)
-			main.cam.yaw = -PI * 0.75
-		90:
-			shot("yard_on_foot")
-			main._enter_car()
-		120:
-			main.car.global_position = Vector3(20, 0.1, -28)
-			main.car.rotation.y = -PI / 2
-			main.cam.yaw = -PI / 2
+			shot("home")
+			main.start_race()
+		100:
+			shot("race_start")
+			main.countdown = 0.01
+		200:
+			shot("racing")
+			main.cancel_race("")
+			place(Vector3(-18, 0.05, 5), PI / 2)
+			main.car.velocity = Vector3(-30, 0, 0)
+		236:
+			shot("stunt_jump")
+			main.car.velocity = Vector3.ZERO
+			main.car.global_position = Vector3(-8, 0.05, -6)
+			main.exit_car()
+		262:
+			main.cam.yaw = PI * 0.6
 			main.cam.snap()
-			main._start_race()
-			Game.set_cargo(7)
-		180:
-			shot("street_run")
-			main.car.global_position = Vector3(84, 0.1, -100)
-			main.car.rotation.y = 0.0
-			main.cam.yaw = 0.0
-			main.cam.snap()
-		240:
-			shot("street_north")
+		280:
+			shot("on_foot")
 			Game.reset_progress()
 			get_tree().quit()

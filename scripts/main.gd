@@ -1,452 +1,598 @@
 extends Node3D
-## Core loop: roll out of the yard to start a street run -> grab lumber on the
-## course (it lands in the truck bed; crashes spill it) -> race back and stop
-## on the UNLOAD pad to finish -> planks fly onto your stash and you hop out ->
-## walk up to a fence outline to build it -> walk to the driver door to drive again.
+## Circuit Survival v0.3: sunny toy town.
+##   Race 3 rivals at the big RACE arch (drive into the start box) -> planks
+##   by finishing place -> build ramps and boost pads (stop on a blue plate)
+##   -> jump them for air-time bonus planks. Hop out with E (or HOP OUT),
+##   walk back to the driver door to hop in.
 
-const CityScript := preload("res://scripts/city.gd")
+const WorldScript := preload("res://scripts/world.gd")
 const CarScript := preload("res://scripts/car.gd")
 const PlayerScript := preload("res://scripts/player.gd")
 const CamScript := preload("res://scripts/chase_camera.gd")
 const TouchUIScript := preload("res://scripts/touch_ui.gd")
 
-# Yard fence: 8 segments around a 32x32 lot, driveway gap on the north side.
-const FENCE_SEGMENTS := [
-	[Vector2(-16, -16), Vector2(-5, -16)],
-	[Vector2(5, -16), Vector2(16, -16)],
-	[Vector2(16, -16), Vector2(16, 0)],
-	[Vector2(16, 0), Vector2(16, 16)],
-	[Vector2(16, 16), Vector2(0, 16)],
-	[Vector2(0, 16), Vector2(-16, 16)],
-	[Vector2(-16, 16), Vector2(-16, 0)],
-	[Vector2(-16, 0), Vector2(-16, -16)],
-]
-const PAD_POS := Vector3(0, 0, -6)
-const STASH_POS := Vector3(7.0, 0, -6)
-const GANTRY_Z := -18.0
-# Street run: out the driveway, around four city corners, back in the driveway.
-const ROUTE := [Vector2(84, -28), Vector2(84, -140), Vector2(-84, -140), Vector2(-84, -28), Vector2(0, -19)]
-const ROUTE_RADIUS := [10.0, 10.0, 10.0, 10.0, 6.0]
-const PICKUP_LEGS := [
-	[Vector2(0, -28), Vector2(84, -28)],
-	[Vector2(84, -28), Vector2(84, -140)],
-	[Vector2(84, -140), Vector2(-84, -140)],
-	[Vector2(-84, -140), Vector2(-84, -28)],
-	[Vector2(-84, -28), Vector2(0, -28)],
-]
-const LANE_PATTERN := [-4.0, 3.5, 0.0, -3.0, 4.5, -1.5]
-# [max time, medal, bonus planks]
-const MEDALS := [[27.0, "GOLD", 3], [33.0, "SILVER", 2], [INF, "BRONZE", 1]]
-const PAD_RADIUS := 3.2
-const PICKUP_RADIUS := 2.8
-const BUILD_RANGE := 2.4
-const BUILD_TIME := 0.7
+const LAPS := 2
+const REWARDS := [8, 5, 3, 2]
+const PLACE_NAMES := ["1st", "2nd", "3rd", "4th"]
+const HOME_SPAWN := Vector3(0, 0.05, -3)
+const START_BOX := Rect2(-58, -42.5, 28.5, 14)   # x, z, w, d (on the road behind the line)
+const GRID := [Vector2(-38, -33.4), Vector2(-38, -38.4), Vector2(-45, -33.5), Vector2(-45, -38.5)]  # last = player
+const RIVALS := [["Rosie", Game.PINK, 0.9], ["Skye", Game.BLUE, 0.86], ["Minty", Game.MINT, 0.82]]
+const PLATE_RADIUS := 3.2
+const BUILD_HOLD := 0.5
 
-var city: Node3D
+var world: Node3D
 var car: CharacterBody3D
 var player: CharacterBody3D
 var cam: Camera3D
 var touch_ui: Control
 var driving := true
-var busy := false  # unloading / hopping animation
-
-var fence_ghosts: Array = []
-var fence_built_nodes: Array = []
-var cp_beacons: Array = []  # per checkpoint: Array of StandardMaterial3D
-var pickups: Array = []  # {node, pos, course}
-var proxy_lights: Array = []
-var stash_pile: Node3D
-var compass: Control
-var door_marker: MeshInstance3D
-var fire_light: OmniLight3D
-var wood_mats: Array = []
-
-var race_state := "free"  # free | racing
-var race_time := 0.0
-var cp_index := 0
-var start_armed := false
-var pad_armed := false
+var busy := false
 var enter_armed := false
-var build_idx := -1
-var build_progress := 0.0
-var msg_timer := 0.0
-var _t := 0.0
 
-var stash_label: Label
-var cargo_label: Label
+var rivals: Array = []      # CharacterBody3D
+var racers: Array = []      # {car, idx, prog, done, time}
+var race_state := "free"    # free | countdown | racing
+var race_time := 0.0
+var countdown := 0.0
+var race_armed := true
+var player_place := 0
+var last_place := 0
+var _park_timer := -1.0
+
+var spots: Array = []       # see _add_spot
+var air_awarded := 0
+var boosts_hit := 0
+
+var _t := 0.0
+var _toast_timer := 0.0
+var beacon: Node3D
+var door_marker: MeshInstance3D
+var compass: Control
+
+var planks_label: Label
 var race_label: Label
-var msg_label: Label
-var prompt_label: Label
+var big_label: Label
+var toast_label: Label
 var goal_label: Label
-var speed_label: Label
 var help_label: Label
-var build_bar: ProgressBar
+var speed_label: Label
 
 
 func _ready() -> void:
-	for c in [Color(0.42, 0.28, 0.15), Color(0.5, 0.35, 0.2), Color(0.36, 0.23, 0.12)]:
-		wood_mats.append(Game.mat(c, 0.9))
 	_build_environment()
-	city = CityScript.new()
-	add_child(city)
-	_build_yard()
-	_build_route_markers()
+	world = WorldScript.new()
+	add_child(world)
+	_build_home()
 
 	car = CarScript.new()
+	car.body_color = Color(1.0, 0.4, 0.12)
+	car.world = world
 	add_child(car)
-	car.position = PAD_POS + Vector3(0, 0.05, 0)
+	car.global_position = HOME_SPAWN
 	car.crashed.connect(_on_crash)
+	car.landed.connect(_on_landed)
+	car.boosted.connect(_on_boost)
+
+	for i in range(RIVALS.size()):
+		var r: CharacterBody3D = CarScript.new()
+		r.body_color = RIVALS[i][1]
+		r.is_player = false
+		r.world = world
+		r.ai_skill = RIVALS[i][2]
+		add_child(r)
+		Game.label3d(r, RIVALS[i][0], Vector3(0, 3.0, 0), RIVALS[i][1].lightened(0.3), 40)
+		rivals.append(r)
+	_park_rivals()
 
 	player = PlayerScript.new()
 	add_child(player)
 	_set_player_active(false)
 
 	cam = CamScript.new()
-	cam.far = 600.0
+	cam.far = 900.0
+	cam.dist = 8.0
+	cam.height = 3.4
 	add_child(cam)
 	cam.target = car
 	cam.current = true
 	cam.snap()
 
-	for i in range(4):
-		var l := OmniLight3D.new()
-		l.light_color = Game.SODIUM
-		l.omni_range = 19.0
-		l.omni_attenuation = 1.3
-		l.light_energy = 0.0
-		add_child(l)
-		proxy_lights.append(l)
-
 	door_marker = MeshInstance3D.new()
 	var tm := TorusMesh.new()
 	tm.inner_radius = 0.55
-	tm.outer_radius = 0.68
+	tm.outer_radius = 0.7
 	door_marker.mesh = tm
-	var dm := Game.neon(Game.AMBER, 1.2, 0.6)
-	dm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	door_marker.material_override = dm
+	door_marker.material_override = Game.flat(Color(1.0, 0.85, 0.3, 0.8))
 	door_marker.visible = false
 	add_child(door_marker)
 
+	_build_beacon()
 	_build_hud()
-	Game.wood_changed.connect(func(_w): _refresh_hud())
-	Game.cargo_changed.connect(func(_c): _refresh_hud())
+	Game.ramps.clear()
+	Game.boosts.clear()
+	_define_spots()
+	Game.planks_changed.connect(func(_p): _refresh_hud())
 	Game.interact_requested.connect(_handle_interact)
 	_refresh_hud()
-	_update_beacons()
-	if Game.races_won == 0:
-		show_msg("Roll out the driveway to start a run  ·  stop on UNLOAD to finish", 6.0)
-	else:
-		show_msg("Back at the yard", 2.0)
+	if Game.races_run == 0:
+		toast("Drive to the big RACE arch to race!", 5.0)
 
 
-# --- World -----------------------------------------------------------------
+# --- Environment & home ------------------------------------------------------
 
 func _build_environment() -> void:
 	var env := Environment.new()
 	var sky := Sky.new()
 	var sm := ProceduralSkyMaterial.new()
-	sm.sky_top_color = Color(0.01, 0.012, 0.025)
-	sm.sky_horizon_color = Color(0.16, 0.1, 0.07)
-	sm.ground_horizon_color = Color(0.1, 0.07, 0.05)
-	sm.ground_bottom_color = Color(0.01, 0.01, 0.01)
-	sm.sun_angle_max = 0.0
+	sm.sky_top_color = Color(0.32, 0.6, 0.98)
+	sm.sky_horizon_color = Color(0.75, 0.88, 1.0)
+	sm.ground_horizon_color = Color(0.75, 0.88, 1.0)
+	sm.ground_bottom_color = Color(0.45, 0.65, 0.45)
+	sm.sun_angle_max = 20.0
 	sky.sky_material = sm
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.4, 0.38, 0.42)
-	env.ambient_light_energy = 0.8
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_energy = 0.45
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = 1.15
-	env.glow_enabled = true
-	env.glow_intensity = 0.55
-	env.glow_strength = 0.9
-	env.glow_bloom = 0.0
-	env.glow_hdr_threshold = 1.0
-	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
+	env.tonemap_exposure = 0.85
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.13, 0.09, 0.07)
-	env.fog_density = 0.007
+	env.fog_light_color = Color(0.78, 0.88, 1.0)
+	env.fog_density = 0.0016
+	env.fog_sky_affect = 0.0
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
 
-	var moon := DirectionalLight3D.new()
-	moon.light_color = Color(0.55, 0.6, 0.8)
-	moon.light_energy = 0.25
-	moon.rotation_degrees = Vector3(-55, 35, 0)
-	add_child(moon)
+	var sun := DirectionalLight3D.new()
+	sun.light_color = Color(1.0, 0.96, 0.88)
+	sun.light_energy = 1.0
+	sun.rotation_degrees = Vector3(-50, 35, 0)
+	sun.shadow_enabled = true
+	sun.shadow_opacity = 0.65
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_max_distance = 120.0
+	add_child(sun)
 
 
-func _static_box(parent: Node3D, size: Vector3, pos: Vector3, material: Material, rot_y := 0.0) -> MeshInstance3D:
-	var mi := Game.box(parent, size, pos, material)
-	mi.rotation.y = rot_y
+func _static_box(parent: Node3D, size: Vector3, pos: Vector3) -> void:
 	var body := StaticBody3D.new()
 	var cs := CollisionShape3D.new()
 	var shape := BoxShape3D.new()
 	shape.size = size
 	cs.shape = shape
+	body.position = pos
 	body.add_child(cs)
-	mi.add_child(body)
-	return mi
+	parent.add_child(body)
 
 
-func _paint_rect(parent: Node3D, center: Vector3, w: float, d: float, material: Material) -> void:
-	Game.box(parent, Vector3(w, 0.04, 0.14), center + Vector3(0, 0.02, -d / 2.0), material)
-	Game.box(parent, Vector3(w, 0.04, 0.14), center + Vector3(0, 0.02, d / 2.0), material)
-	Game.box(parent, Vector3(0.14, 0.04, d), center + Vector3(-w / 2.0, 0.02, 0), material)
-	Game.box(parent, Vector3(0.14, 0.04, d), center + Vector3(w / 2.0, 0.02, 0), material)
-
-
-func _build_yard() -> void:
-	var yard := Node3D.new()
-	add_child(yard)
-	var rust := Game.mat(Color(0.3, 0.13, 0.07), 0.85, 0.35)
-	var dark_metal := Game.mat(Color(0.12, 0.12, 0.13), 0.6, 0.6)
-	var rubber := Game.mat(Color(0.04, 0.04, 0.04), 0.95)
-	var paint := Game.mat(Color(0.75, 0.6, 0.15), 0.8)
-
-	# Shipping-container home
-	var home := _static_box(yard, Vector3(6.1, 2.6, 2.5), Vector3(-9, 1.3, 9), rust)
-	var ridge := Game.mat(Color(0.24, 0.1, 0.05), 0.9, 0.3)
-	for i in range(12):
-		Game.box(home, Vector3(0.12, 2.4, 2.56), Vector3(-2.8 + i * 0.51, 0, 0), ridge)
-	Game.box(yard, Vector3(1.0, 2.0, 0.06), Vector3(-7.5, 1.05, 7.73), Game.neon(Color(1.0, 0.75, 0.45), 1.6))
-	# Fire barrel
-	var barrel := MeshInstance3D.new()
-	var cm := CylinderMesh.new()
-	cm.top_radius = 0.4
-	cm.bottom_radius = 0.4
-	cm.height = 0.95
-	barrel.mesh = cm
-	barrel.material_override = rust
-	barrel.position = Vector3(-4, 0.48, 6)
-	yard.add_child(barrel)
-	var flame := MeshInstance3D.new()
-	var fm := SphereMesh.new()
-	fm.radius = 0.32
-	fm.height = 0.5
-	flame.mesh = fm
-	flame.material_override = Game.neon(Color(1.0, 0.45, 0.1), 4.0)
-	flame.position = Vector3(-4, 1.0, 6)
-	yard.add_child(flame)
-	fire_light = OmniLight3D.new()
-	fire_light.light_color = Color(1.0, 0.5, 0.2)
-	fire_light.light_energy = 2.0
-	fire_light.omni_range = 9.0
-	fire_light.position = Vector3(-4, 1.6, 6)
-	yard.add_child(fire_light)
-
-	# Floodlight over the pad
-	Game.box(yard, Vector3(0.2, 7, 0.2), Vector3(-5.5, 3.5, -8), dark_metal)
-	Game.box(yard, Vector3(0.9, 0.4, 0.5), Vector3(-5.1, 7.0, -8), Game.neon(Color(1, 0.95, 0.85), 4.0))
-	var flood := SpotLight3D.new()
-	flood.light_color = Color(1.0, 0.93, 0.8)
-	flood.light_energy = 3.0
-	flood.spot_range = 18.0
-	flood.spot_angle = 50.0
-	flood.position = Vector3(-3.5, 6.8, -7)
-	flood.rotation_degrees = Vector3(-90, 0, 0)
-	yard.add_child(flood)
-
-	# Junk: tires, pallets, a wreck
-	for t in [Vector3(12, 0, 12), Vector3(12.9, 0, 12.3), Vector3(12.4, 0, 11.2)]:
-		for k in range(3):
-			var tire := MeshInstance3D.new()
-			var tm := TorusMesh.new()
-			tm.inner_radius = 0.22
-			tm.outer_radius = 0.42
-			tire.mesh = tm
-			tire.material_override = rubber
-			tire.position = t + Vector3(0, 0.1 + k * 0.2, 0)
-			yard.add_child(tire)
-	var pallet := Game.mat(Color(0.35, 0.27, 0.17), 0.95)
-	for i in range(3):
-		Game.box(yard, Vector3(1.2, 0.14, 1.0), Vector3(-12.5, 0.07 + i * 0.15, -11), pallet)
-	_static_box(yard, Vector3(1.9, 1.2, 4.3), Vector3(12, 0.6, -10), Game.mat(Color(0.2, 0.17, 0.15), 0.9, 0.3), 0.4)
-
-	# Unload pad (painted)
-	_paint_rect(yard, PAD_POS, 5.0, 6.0, paint)
-	var pad_text := Label3D.new()
-	pad_text.text = "UNLOAD"
-	pad_text.font_size = 96
-	pad_text.pixel_size = 0.005
-	pad_text.modulate = Color(0.75, 0.6, 0.15, 0.85)
-	pad_text.outline_size = 0
-	pad_text.rotation_degrees = Vector3(-90, 0, 0)
-	pad_text.position = PAD_POS + Vector3(0, 0.04, 4.0)
-	yard.add_child(pad_text)
-
-	# Stash pile
-	stash_pile = Node3D.new()
-	stash_pile.position = STASH_POS
-	yard.add_child(stash_pile)
-	
-	# Garage plot (locked teaser)
-	_paint_rect(yard, Vector3(9, 0, 8), 8.0, 7.0, Game.mat(Color(0.6, 0.6, 0.6), 0.8))
-	Game.label3d(yard, "garage plot", Vector3(9, 0.8, 8), Color(0.7, 0.7, 0.7, 0.6), 22)
-
-	# Start gantry over the driveway
-	var g := Node3D.new()
-	g.position = Vector3(0, 0, GANTRY_Z)
-	yard.add_child(g)
-	Game.box(g, Vector3(0.3, 6, 0.3), Vector3(-6, 3, 0), dark_metal)
-	Game.box(g, Vector3(0.3, 6, 0.3), Vector3(6, 3, 0), dark_metal)
-	Game.box(g, Vector3(12.3, 1.0, 0.2), Vector3(0, 5.6, 0), Game.mat(Color(0.08, 0.08, 0.08), 0.8))
+func _build_home() -> void:
+	var home := Node3D.new()
+	home.position = Vector3(0, 0, 14)
+	add_child(home)
+	var wall := Game.mat(Color(1.0, 0.93, 0.8))
+	Game.box(home, Vector3(14, 5, 8), Vector3(0, 2.5, 0), wall, true)
+	var roof := PrismMesh.new()
+	roof.size = Vector3(15.5, 3.4, 9.5)
+	var r := MeshInstance3D.new()
+	r.mesh = roof
+	r.material_override = Game.mat(Color(0.95, 0.42, 0.38))
+	r.position = Vector3(0, 6.7, 0)
+	r.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	home.add_child(r)
+	# Garage door with stripes, front door, window, chimney
+	Game.box(home, Vector3(6, 3.6, 0.15), Vector3(-2.5, 1.8, -4.05), Game.mat(Color(0.98, 0.98, 0.98)))
+	for i in range(4):
+		Game.box(home, Vector3(6, 0.08, 0.2), Vector3(-2.5, 0.6 + i * 0.85, -4.1), Game.mat(Color(0.8, 0.8, 0.85)))
+	Game.box(home, Vector3(1.6, 2.8, 0.15), Vector3(3.5, 1.4, -4.05), Game.mat(Game.BLUE))
+	Game.sphere(home, 0.1, Vector3(4.0, 1.4, -4.15), Game.mat(Game.YELLOW))
+	Game.box(home, Vector3(1.6, 1.4, 0.12), Vector3(5.6, 3.3, -4.05), Game.mat(Color(0.6, 0.85, 1.0), 0.2))
+	Game.box(home, Vector3(1.0, 2.2, 1.0), Vector3(4.5, 8.2, 1.5), Game.mat(Color(0.85, 0.5, 0.4)), true)
+	_static_box(home, Vector3(14, 5, 8), Vector3(0, 2.5, 0))
+	# Bushes with flowers along the front of the house
+	var flower_cols := [Game.PINK, Game.YELLOW, Color(1, 1, 1), Game.PURPLE]
+	for i in range(18):
+		var x := -14.0 + i * (28.0 / 17.0)
+		if absf(x) < 6.0:
+			continue
+		Game.sphere(self, 0.9, Vector3(x, 0.6, 9.2), Game.mat(Color(0.35, 0.72, 0.35)), true, 0.8)
+		Game.sphere(self, 0.25, Vector3(x + 0.3, 1.25, 8.8), Game.mat(flower_cols[i % 4]))
+	# Mailbox by the driveway
+	Game.cylinder(self, 0.08, 0.08, 1.2, Vector3(6.5, 0.6, -30), Game.mat(Color(0.9, 0.9, 0.9)))
+	Game.box(self, Vector3(0.5, 0.45, 0.8), Vector3(6.5, 1.35, -30), Game.mat(Game.BLUE), true)
+	# Stunt park sign west of the yard
+	for z in [-2.5, 4.5]:
+		Game.cylinder(self, 0.15, 0.15, 4.4, Vector3(-20, 2.2, z), Game.mat(Color(1, 1, 1)), true)
+	Game.box(self, Vector3(0.3, 1.6, 7.6), Vector3(-20, 4.4, 1), Game.mat(Game.YELLOW), true)
 	for face in [-1.0, 1.0]:
-		var banner := Label3D.new()
-		banner.text = "STREET RUN"
-		banner.font_size = 64
-		banner.pixel_size = 0.01
-		banner.modulate = Color(0.95, 0.8, 0.5)
-		banner.position = Vector3(0, 5.6, 0.12 * face)
-		banner.rotation_degrees = Vector3(0, 0.0 if face > 0 else 180.0, 0)
-		g.add_child(banner)
-	var white := Game.mat(Color(0.85, 0.85, 0.82), 0.8)
-	var black := Game.mat(Color(0.05, 0.05, 0.05), 0.8)
-	for i in range(12):
-		Game.box(g, Vector3(1.0, 0.03, 0.5), Vector3(-5.5 + i, 0.02, 0.25), white if i % 2 == 0 else black)
-		Game.box(g, Vector3(1.0, 0.03, 0.5), Vector3(-5.5 + i, 0.02, -0.25), black if i % 2 == 0 else white)
-
-	# Fence outlines
-	for i in range(FENCE_SEGMENTS.size()):
-		var seg: Array = FENCE_SEGMENTS[i]
-		var ghost := _make_ghost(seg[0], seg[1])
-		add_child(ghost)
-		fence_ghosts.append(ghost)
-		fence_built_nodes.append(null)
-		if Game.fences_built[i]:
-			_place_fence(i, false)
+		var t := Label3D.new()
+		t.text = "STUNT PARK"
+		t.font_size = 80
+		t.pixel_size = 0.01
+		t.outline_size = 0
+		t.modulate = Color(0.35, 0.25, 0.55)
+		t.position = Vector3(-20 + 0.17 * face, 4.4, 1)
+		t.rotation_degrees = Vector3(0, 90.0 * face, 0)
+		add_child(t)
 
 
-func _seg_xform(n: Node3D, a: Vector2, b: Vector2) -> float:
-	var mid := (a + b) / 2.0
-	var d := b - a
-	n.position = Vector3(mid.x, 0, mid.y)
-	n.rotation.y = atan2(-d.y, d.x)
-	return d.length()
+func _build_beacon() -> void:
+	beacon = Node3D.new()
+	beacon.position = Vector3(START_BOX.position.x + START_BOX.size.x * 0.5, 0, START_BOX.position.y + START_BOX.size.y * 0.5)
+	add_child(beacon)
+	# Start box outline on the road
+	var col := Color(1.0, 0.45, 0.6, 0.7)
+	var w := START_BOX.size.x
+	var d := START_BOX.size.y
+	for z in [-d * 0.5, d * 0.5]:
+		Game.box(beacon, Vector3(w, 0.03, 0.5), Vector3(0, 0.07, z), Game.flat(col))
+	for x in [-w * 0.5, w * 0.5]:
+		Game.box(beacon, Vector3(0.5, 0.03, d), Vector3(x, 0.07, 0), Game.flat(col))
+	Game.cylinder(beacon, 2.2, 2.2, 60.0, Vector3(0, 30, 0), Game.flat(Color(1.0, 0.5, 0.7, 0.2)), false, 24)
+	var tag := Game.label3d(beacon, "RACE", Vector3(0, 12, 0), Color(1, 0.55, 0.7), 160)
+	tag.name = "Tag"
 
 
-func _make_ghost(a: Vector2, b: Vector2) -> Node3D:
-	var n := Node3D.new()
-	var length := _seg_xform(n, a, b)
-	var stake := Game.mat(Color(0.5, 0.45, 0.35), 0.9)
-	var tape := Game.neon(Color(1.0, 0.75, 0.2), 0.6, 0.7)
-	var posts := int(length / 2.5) + 1
-	for i in range(posts):
-		var x := -length / 2.0 + i * length / float(posts - 1)
-		Game.box(n, Vector3(0.08, 0.7, 0.08), Vector3(x, 0.35, 0), stake)
-	Game.box(n, Vector3(length, 0.04, 0.02), Vector3(0, 0.6, 0), tape)
-	var ghost_boards := Game.mat(Color(0.6, 0.45, 0.3, 0.12), 0.9)
-	ghost_boards.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	Game.box(n, Vector3(length, 1.7, 0.05), Vector3(0, 0.95, 0), ghost_boards)
-	return n
+# --- Build spots -------------------------------------------------------------
+
+func _define_spots() -> void:
+	var west := Vector3(-1, 0, 0)
+	_add_spot("boost_park", "boost", Vector3(-30, 0, 5), west, 5.0, 0.0, 5.0, 2)
+	_add_spot("ramp_small", "ramp", Vector3(-45, 0, 5), west, 8.0, 2.0, 6.0, 3)
+	_add_spot("ramp_big", "ramp", Vector3(-82, 0, 5), west, 12.0, 4.0, 7.0, 6)
+	_add_spot("boost_track", "boost", Vector3(22, 0, -38.6), Vector3(1, 0, 0), 5.0, 0.0, 9.0, 4)
+	var i: int = world.nearest_index(Vector3(-45, 0, -247))
+	_add_spot("jump_track", "ramp", world.point_at(i), world.tangent_at(i), 10.0, 1.5, 13.0, 8)
 
 
-func _make_fence(a: Vector2, b: Vector2) -> Node3D:
-	var n := Node3D.new()
-	var length := _seg_xform(n, a, b)
-	var posts := int(length / 2.5) + 1
-	var post_mat := Game.mat(Color(0.22, 0.15, 0.09), 0.95)
-	for i in range(posts):
-		var x := -length / 2.0 + i * length / float(posts - 1)
-		Game.box(n, Vector3(0.18, 2.1, 0.18), Vector3(x, 1.05, 0), post_mat)
-	for r in range(5):
-		var board := Game.box(n, Vector3(length, 0.3, 0.05), Vector3(0, 0.3 + r * 0.36, 0.1), wood_mats[r % wood_mats.size()])
-		board.rotation.z = randf_range(-0.008, 0.008)
-	var body := StaticBody3D.new()
-	var cs := CollisionShape3D.new()
-	var shape := BoxShape3D.new()
-	shape.size = Vector3(length, 2.2, 0.4)
-	cs.shape = shape
-	cs.position = Vector3(0, 1.1, 0)
-	body.add_child(cs)
-	n.add_child(body)
-	return n
+func spot(id: String) -> Dictionary:
+	for s in spots:
+		if s.id == id:
+			return s
+	return {}
 
 
-func _place_fence(i: int, animate: bool) -> void:
-	var seg: Array = FENCE_SEGMENTS[i]
-	var f := _make_fence(seg[0], seg[1])
-	add_child(f)
-	fence_built_nodes[i] = f
-	fence_ghosts[i].visible = false
+func _add_spot(id: String, kind: String, pos: Vector3, dir: Vector3, length: float, height: float, width: float, cost: int) -> void:
+	dir = Vector3(dir.x, 0, dir.z).normalized()
+	var s := {
+		"id": id, "kind": kind, "pos": pos, "dir": dir, "length": length, "height": height,
+		"width": width, "cost": cost, "hold": 0.0, "built": false,
+		"plate": pos - dir * (length * 0.5 + 3.5) if kind == "ramp" else pos,
+	}
+	s["ghost"] = _make_piece(s, true)
+	var plate := Node3D.new()
+	plate.position = s.plate
+	add_child(plate)
+	var ring := Game.cylinder(plate, PLATE_RADIUS, PLATE_RADIUS, 0.04, Vector3(0, 0.08, 0), Game.flat(Color(0.35, 0.6, 1.0, 0.5)), false, 32)
+	ring.name = "Ring"
+	s["plate_node"] = plate
+	s["label"] = Game.label3d(self, "", pos + Vector3(0, height + 3.0, 0), Color(1, 1, 1), 56)
+	spots.append(s)
+	if Game.built.has(id):
+		_complete_spot(s, false)
+	_refresh_spot_label(s)
+
+
+func _make_piece(s: Dictionary, ghost: bool) -> Node3D:
+	var root := Node3D.new()
+	root.position = s.pos
+	var d: Vector3 = s.dir
+	add_child(root)
+	if s.kind == "ramp":
+		root.rotation.y = atan2(-d.z, d.x)  # local +x = up-slope
+		var pm := PrismMesh.new()
+		pm.left_to_right = 1.0
+		pm.size = Vector3(s.length, s.height, s.width)
+		var mi := MeshInstance3D.new()
+		mi.mesh = pm
+		mi.position = Vector3(0, s.height * 0.5, 0)
+		root.add_child(mi)
+		if ghost:
+			mi.material_override = Game.flat(Color(0.4, 0.65, 1.0, 0.2))
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		else:
+			mi.material_override = Game.mat(Game.WOOD, 0.8)
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			var slope_len: float = sqrt(s.length * s.length + s.height * s.height)
+			var ang: float = atan2(s.height, s.length)
+			for k in range(3):
+				var f := (k + 1) / 4.0
+				var stripe := Game.box(root, Vector3(0.5, 0.06, s.width * 0.9), Vector3(-s.length * 0.5 + s.length * f, s.height * f + 0.03, 0), Game.mat(Game.YELLOW))
+				stripe.rotation.z = ang
+			for z in [-s.width * 0.5, s.width * 0.5]:
+				var rail := Game.box(root, Vector3(slope_len, 0.3, 0.3), Vector3(0, s.height * 0.5 + 0.15, z), Game.mat(Game.ORANGE), true)
+				rail.rotation.z = ang
+			# Solid back face so you can't drive through it the wrong way.
+			_static_box(root, Vector3(0.4, maxf(s.height - 0.4, 0.2), s.width), Vector3(s.length * 0.5 + 0.2, maxf(s.height - 0.4, 0.2) * 0.5, 0))
+	else:
+		root.rotation.y = atan2(-d.x, -d.z)  # local -z = forward
+		var pm2 := PlaneMesh.new()
+		pm2.size = Vector2(s.width, s.length)
+		var mi2 := MeshInstance3D.new()
+		mi2.mesh = pm2
+		mi2.position = Vector3(0, 0.07, 0)
+		root.add_child(mi2)
+		if ghost:
+			mi2.material_override = Game.flat(Color(0.4, 0.65, 1.0, 0.2))
+		else:
+			var sh := Shader.new()
+			sh.code = """
+shader_type spatial;
+render_mode unshaded;
+void fragment() {
+	float c = fract(UV.y * 3.0 + abs(UV.x - 0.5) * 1.6 + TIME * 2.0);
+	vec3 col = mix(vec3(1.0, 0.5, 0.2), vec3(1.0, 0.92, 0.4), step(0.5, c));
+	float edge = step(0.44, abs(UV.x - 0.5)) + step(0.46, abs(UV.y - 0.5));
+	ALBEDO = pow(mix(col, vec3(1.0), clamp(edge, 0.0, 1.0)), vec3(2.2));
+}
+"""
+			var m := ShaderMaterial.new()
+			m.shader = sh
+			mi2.material_override = m
+	return root
+
+
+func _refresh_spot_label(s: Dictionary) -> void:
+	var l: Label3D = s.label
+	if s.built:
+		l.visible = false
+		return
+	var what := "RAMP" if s.kind == "ramp" else "BOOST"
+	if s.id == "ramp_big":
+		what = "BIG RAMP"
+	elif s.id == "jump_track":
+		what = "TRACK JUMP"
+	l.text = "%s\n%d planks" % [what, s.cost]
+	l.modulate = Color(1, 1, 1) if Game.planks >= s.cost else Color(1, 0.85, 0.85, 0.75)
+
+
+func _complete_spot(s: Dictionary, animate: bool) -> void:
+	s.built = true
+	Game.built[s.id] = true
+	s.ghost.visible = false
+	s.plate_node.visible = false
+	var piece := _make_piece(s, false)
+	s["node"] = piece
+	if s.kind == "ramp":
+		Game.ramps.append({"pos": s.pos, "dir": s.dir, "length": s.length, "height": s.height, "width": s.width})
+	else:
+		Game.boosts.append({"pos": s.pos, "dir": s.dir, "length": s.length, "width": s.width})
+	_refresh_spot_label(s)
 	if animate:
-		f.scale = Vector3(1, 0.05, 1)
-		create_tween().tween_property(f, "scale", Vector3.ONE, 0.4) \
-			.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		Game.save_game()
+		piece.scale = Vector3(0.05, 0.05, 0.05)
+		var tw := create_tween()
+		tw.tween_property(piece, "scale", Vector3.ONE, 0.55).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		_confetti(s.pos + Vector3(0, s.height + 1.0, 0))
+		cam.shake = 0.35
+		_refresh_hud()
 
 
-func _refresh_pile() -> void:
-	var n := mini(Game.wood, 48)
-	while stash_pile.get_child_count() > n:
-		var c := stash_pile.get_child(stash_pile.get_child_count() - 1)
-		stash_pile.remove_child(c)
-		c.queue_free()
-	while stash_pile.get_child_count() < n:
-		var i := stash_pile.get_child_count()
-		var b := Game.box(stash_pile, Vector3(0.9, 0.17, 1.6), _pile_slot(i), wood_mats[i % wood_mats.size()])
-		b.rotation.y = randf_range(-0.15, 0.15)
+func try_build(s: Dictionary) -> bool:
+	if s.built or not Game.spend_planks(s.cost):
+		return false
+	s.built = true  # reserve now; the piece pops in when the planks land
+	s.plate_node.visible = false
+	var from: Vector3 = (car.global_position if driving else player.global_position) + Vector3.UP * 1.5
+	for k in range(mini(s.cost, 6)):
+		get_tree().create_timer(k * 0.06).timeout.connect(func() -> void:
+			_fly(from, s.pos + Vector3(randf_range(-1, 1), 0.5, randf_range(-1, 1)), 0.45, 4.0))
+	get_tree().create_timer(0.5).timeout.connect(func() -> void:
+		_complete_spot(s, true)
+		toast("%s built!" % ("Ramp" if s.kind == "ramp" else "Boost pad"), 2.0))
+	return true
 
 
-func _pile_slot(i: int) -> Vector3:
-	var layer := i / 6
-	var s := i % 6
-	return Vector3(-0.95 + 0.95 * (s % 3), 0.09 + 0.18 * layer, -0.85 + 1.7 * (s / 3))
+func _update_spots(dt: float) -> void:
+	for s in spots:
+		if s.built:
+			continue
+		s.plate_node.get_node("Ring").scale = Vector3.ONE * (1.0 + 0.05 * sin(_t * 4.0))
+		var on := false
+		if busy:
+			on = false
+		elif driving:
+			on = _flat_dist(car.global_position, s.plate) < PLATE_RADIUS and absf(car.forward_speed) < 3.0
+		else:
+			on = _flat_dist(player.global_position, s.plate) < PLATE_RADIUS
+		if on and race_state == "free":
+			if Game.planks >= s.cost:
+				s.hold += dt
+				if s.hold >= BUILD_HOLD:
+					s.hold = 0.0
+					try_build(s)
+			elif s.hold == 0.0:
+				s.hold = -1.0
+				toast("Need %d more planks - go race!" % (s.cost - Game.planks), 2.0)
+		elif not on:
+			s.hold = 0.0
 
 
-func _build_route_markers() -> void:
-	var stripe_a := Game.mat(Color(0.85, 0.4, 0.05), 0.7)
-	var stripe_b := Game.mat(Color(0.85, 0.85, 0.8), 0.7)
-	var prev := Vector2(0, -28)
-	for i in range(ROUTE.size()):
-		var c: Vector2 = ROUTE[i]
-		var dir := (c - prev).normalized()
-		var perp := Vector2(-dir.y, dir.x)
-		var mats: Array = []
-		var half := 8.6 if i < ROUTE.size() - 1 else 6.6
-		for side in [-1.0, 1.0]:
-			var p: Vector2 = c + perp * half * side
-			var post := Node3D.new()
-			post.position = Vector3(p.x, 0, p.y)
-			add_child(post)
-			for k in range(4):
-				Game.box(post, Vector3(0.35, 0.3, 0.35), Vector3(0, 0.15 + k * 0.3, 0), stripe_a if k % 2 == 0 else stripe_b)
-			var bm := Game.neon(Game.AMBER, 0.2)
-			var bulb := MeshInstance3D.new()
-			var sm := SphereMesh.new()
-			sm.radius = 0.2
-			sm.height = 0.35
-			bulb.mesh = sm
-			bulb.material_override = bm
-			bulb.position = Vector3(0, 1.4, 0)
-			post.add_child(bulb)
-			mats.append(bm)
-		cp_beacons.append(mats)
-		prev = c
+func _confetti(at: Vector3) -> void:
+	var p := CPUParticles3D.new()
+	p.one_shot = true
+	p.explosiveness = 0.95
+	p.amount = 70
+	p.lifetime = 1.6
+	p.direction = Vector3.UP
+	p.spread = 70.0
+	p.initial_velocity_min = 6.0
+	p.initial_velocity_max = 12.0
+	p.gravity = Vector3(0, -12, 0)
+	p.angular_velocity_min = -400
+	p.angular_velocity_max = 400
+	var q := BoxMesh.new()
+	q.size = Vector3(0.25, 0.04, 0.18)
+	p.mesh = q
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	p.material_override = m
+	var g := Gradient.new()
+	g.offsets = PackedFloat32Array([0.0, 0.25, 0.5, 0.75, 1.0])
+	g.colors = PackedColorArray([Game.PINK, Game.YELLOW, Game.MINT, Game.BLUE, Game.ORANGE])
+	p.color_initial_ramp = g
+	p.position = at
+	add_child(p)
+	p.emitting = true
+	get_tree().create_timer(2.0).timeout.connect(p.queue_free)
 
 
-func _update_beacons() -> void:
-	var blink := 0.5 + 0.5 * sin(_t * 10.0)
-	for i in range(cp_beacons.size()):
-		var on := race_state == "racing" and i == cp_index
-		for m in cp_beacons[i]:
-			m.emission_energy_multiplier = (1.5 + 5.0 * blink) if on else 0.15
+func _fly(from: Vector3, to: Vector3, dur: float, arc: float) -> void:
+	var piece := Game.box(self, Vector3(0.9, 0.18, 0.35), from, Game.mat(Game.WOOD))
+	piece.rotation = Vector3(randf() * 0.6, randf() * TAU, randf() * 0.6)
+	var step := func(t: float) -> void:
+		piece.global_position = from.lerp(to, t) + Vector3.UP * arc * 4.0 * t * (1.0 - t)
+		piece.rotation.x += 0.2
+	var tw := create_tween()
+	tw.tween_method(step, 0.0, 1.0, dur)
+	tw.tween_callback(piece.queue_free)
 
 
-# --- HUD -------------------------------------------------------------------
+# --- Racing ------------------------------------------------------------------
+
+func _grid_xform(slot: int) -> Transform3D:
+	var g: Vector2 = GRID[slot]
+	return Transform3D(Basis(Vector3.UP, -PI / 2), Vector3(g.x, 0.05, g.y))  # facing +x
+
+
+func _park_rivals() -> void:
+	for i in range(rivals.size()):
+		var r: CharacterBody3D = rivals[i]
+		r.global_transform = _grid_xform(i)
+		r.velocity = Vector3.ZERO
+		r.frozen = true
+		r.ai_idx = -1
+
+
+func _in_start_box(p: Vector3) -> bool:
+	return START_BOX.has_point(Vector2(p.x, p.z))
+
+
+func start_race() -> void:
+	race_state = "countdown"
+	countdown = 3.0
+	race_time = 0.0
+	race_armed = false
+	_park_timer = -1.0
+	_park_rivals()
+	car.global_transform = _grid_xform(GRID.size() - 1)
+	car.velocity = Vector3.ZERO
+	car.frozen = true
+	cam.yaw = car.rotation.y
+	cam.snap()
+	racers.clear()
+	for c in [car] + rivals:
+		var idx: int = world.nearest_index(c.global_position)
+		racers.append({"car": c, "idx": idx, "prog": float(_wrap(idx - world.start_idx)), "done": false, "time": 0.0})
+
+
+func _wrap(d: int) -> int:
+	var n: int = world.loop.size()
+	if d > n / 2:
+		d -= n
+	elif d < -n / 2:
+		d += n
+	return d
+
+
+func _go() -> void:
+	race_state = "racing"
+	car.frozen = false
+	for r in rivals:
+		r.frozen = false
+	big_label.text = "GO!"
+	big_label.modulate.a = 1.0
+	create_tween().tween_property(big_label, "modulate:a", 0.0, 0.8).set_delay(0.4)
+
+
+func _update_progress() -> void:
+	var n: int = world.loop.size()
+	for rc in racers:
+		var c: CharacterBody3D = rc.car
+		var idx: int = world.nearest_index(c.global_position, rc.idx)
+		if c.global_position.distance_to(world.point_at(idx)) > 25.0:
+			idx = world.nearest_index(c.global_position)
+		rc.prog += _wrap(idx - rc.idx)
+		rc.idx = idx
+		if not rc.done and rc.prog >= LAPS * n:
+			rc.done = true
+			rc.time = race_time
+	# Rubber-band rivals toward the player so races stay close.
+	var me: Dictionary = racers[0]
+	for k in range(1, racers.size()):
+		var rc2: Dictionary = racers[k]
+		var gap: float = (me.prog - rc2.prog) * 2.0  # metres, + = player ahead
+		rc2.car.ai_skill = RIVALS[k - 1][2] * (1.0 + clampf(gap / 220.0, -0.12, 0.12))
+
+
+func place_of(rc: Dictionary) -> int:
+	var place := 1
+	for o in racers:
+		if o == rc:
+			continue
+		if o.done and (not rc.done or o.time < rc.time):
+			place += 1
+		elif not o.done and not rc.done and o.prog > rc.prog:
+			place += 1
+	return place
+
+
+func _finish_race() -> void:
+	race_state = "free"
+	var place := place_of(racers[0])
+	player_place = place
+	last_place = place
+	var reward: int = REWARDS[place - 1]
+	var best := Game.record_race(place, race_time)
+	Game.add_planks(reward)
+	big_label.text = PLACE_NAMES[place - 1] + "!"
+	big_label.modulate.a = 1.0
+	create_tween().tween_property(big_label, "modulate:a", 0.0, 1.0).set_delay(1.6)
+	toast("+%d planks%s  -  build ramps in the stunt park!" % [reward, "  (best time!)" if best else ""], 4.5)
+	if place == 1:
+		_confetti(car.global_position + Vector3(0, 3, 0))
+	_park_timer = 3.0
+
+
+func cancel_race(reason: String) -> void:
+	race_state = "free"
+	car.frozen = false
+	toast(reason, 2.0)
+	_park_timer = 0.5
+
+
+# --- Events ----------------------------------------------------------------
+
+func _on_crash(impact: float) -> void:
+	cam.shake = clampf(impact / 18.0, 0.15, 0.6)
+
+
+func _on_landed(t: float) -> void:
+	cam.shake = clampf(t * 0.4, 0.15, 0.5)
+	if t >= 0.7 and driving:
+		var n := maxi(1, int(t * 1.5))
+		air_awarded += n
+		Game.add_planks(n)
+		toast("AIR %.1fs   +%d" % [t, n], 1.6)
+
+
+func _on_boost() -> void:
+	boosts_hit += 1
+	cam.fov += 8.0
+	toast("BOOST!", 0.8)
+
+
+# --- HUD ---------------------------------------------------------------------
 
 func _make_label(parent: Node, font_size: int, color: Color, align: HorizontalAlignment) -> Label:
 	var l := Label.new()
 	l.horizontal_alignment = align
 	l.add_theme_font_size_override("font_size", font_size)
 	l.add_theme_color_override("font_color", color)
-	l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.75))
-	l.add_theme_constant_override("shadow_offset_x", 1)
-	l.add_theme_constant_override("shadow_offset_y", 1)
-	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.6))
-	l.add_theme_constant_override("outline_size", 0)
+	l.add_theme_color_override("font_outline_color", Color(0.25, 0.15, 0.35, 0.8))
+	l.add_theme_constant_override("outline_size", 5)
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	parent.add_child(l)
 	return l
@@ -460,67 +606,66 @@ func _build_hud() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.add_child(root)
 
-	stash_label = _make_label(root, 18, Color(0.9, 0.9, 0.88, 0.85), HORIZONTAL_ALIGNMENT_LEFT)
-	stash_label.position = Vector2(20, 12)
-	cargo_label = _make_label(root, 16, Game.WOOD_COLOR, HORIZONTAL_ALIGNMENT_LEFT)
-	cargo_label.position = Vector2(20, 36)
+	var pill := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(1.0, 0.97, 0.9, 0.85)
+	sb.set_corner_radius_all(18)
+	sb.content_margin_left = 14
+	sb.content_margin_right = 16
+	sb.content_margin_top = 4
+	sb.content_margin_bottom = 4
+	pill.add_theme_stylebox_override("panel", sb)
+	pill.position = Vector2(16, 14)
+	pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(pill)
+	planks_label = Label.new()
+	planks_label.add_theme_font_size_override("font_size", 20)
+	planks_label.add_theme_color_override("font_color", Color(0.55, 0.33, 0.18))
+	pill.add_child(planks_label)
 
-	goal_label = _make_label(root, 14, Color(0.85, 0.85, 0.8, 0.7), HORIZONTAL_ALIGNMENT_RIGHT)
+	race_label = _make_label(root, 22, Color(1, 1, 1), HORIZONTAL_ALIGNMENT_CENTER)
+	race_label.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	race_label.offset_top = 12
+
+	big_label = _make_label(root, 96, Color(1.0, 0.9, 0.35), HORIZONTAL_ALIGNMENT_CENTER)
+	big_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	big_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	big_label.offset_bottom = -140
+	big_label.add_theme_constant_override("outline_size", 14)
+	big_label.modulate.a = 0.0
+
+	toast_label = _make_label(root, 20, Color(1, 1, 1), HORIZONTAL_ALIGNMENT_CENTER)
+	toast_label.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	toast_label.offset_top = 92
+
+	goal_label = _make_label(root, 15, Color(1, 1, 1, 0.9), HORIZONTAL_ALIGNMENT_RIGHT)
 	goal_label.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
 	goal_label.offset_left = -520
-	goal_label.offset_right = -20
-	goal_label.offset_top = 14
+	goal_label.offset_right = -18
+	goal_label.offset_top = 16
 	goal_label.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 
-	race_label = _make_label(root, 24, Game.AMBER, HORIZONTAL_ALIGNMENT_CENTER)
-	race_label.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	race_label.offset_top = 10
-
-	msg_label = _make_label(root, 20, Color(1, 1, 1, 0.9), HORIZONTAL_ALIGNMENT_CENTER)
-	msg_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	msg_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	msg_label.offset_bottom = -260
-
-	prompt_label = _make_label(root, 15, Color(0.95, 0.9, 0.75, 0.8), HORIZONTAL_ALIGNMENT_CENTER)
-	prompt_label.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	prompt_label.offset_top = 84
-
-	build_bar = ProgressBar.new()
-	build_bar.show_percentage = false
-	build_bar.max_value = 1.0
-	build_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
-	build_bar.offset_left = -70
-	build_bar.offset_right = 70
-	build_bar.offset_top = 108
-	build_bar.offset_bottom = 112
-	var fill := StyleBoxFlat.new()
-	fill.bg_color = Game.WOOD_COLOR
-	var bg := StyleBoxFlat.new()
-	bg.bg_color = Color(0, 0, 0, 0.5)
-	build_bar.add_theme_stylebox_override("fill", fill)
-	build_bar.add_theme_stylebox_override("background", bg)
-	build_bar.visible = false
-	build_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(build_bar)
-
-	speed_label = _make_label(root, 16, Color(1, 1, 1, 0.75), HORIZONTAL_ALIGNMENT_CENTER)
+	speed_label = _make_label(root, 16, Color(1, 1, 1, 0.8), HORIZONTAL_ALIGNMENT_CENTER)
 	speed_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	speed_label.offset_top = -34
 	speed_label.offset_bottom = -10
 
-	help_label = _make_label(root, 12, Color(0.75, 0.75, 0.75, 0.55), HORIZONTAL_ALIGNMENT_LEFT)
+	help_label = _make_label(root, 12, Color(1, 1, 1, 0.75), HORIZONTAL_ALIGNMENT_LEFT)
+	help_label.add_theme_constant_override("outline_size", 3)
 	help_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
-	help_label.offset_top = -30
-	help_label.offset_left = 20
-	help_label.offset_right = 800
+	help_label.offset_top = -28
+	help_label.offset_left = 18
+	help_label.offset_right = 900
 
 	compass = Control.new()
 	compass.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
-	compass.position.y = 64
+	compass.position.y = 62
 	compass.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	compass.draw.connect(func() -> void:
-		compass.draw_colored_polygon(PackedVector2Array([Vector2(0, -12), Vector2(9, 8), Vector2(0, 3), Vector2(-9, 8)]), Color(1.0, 0.75, 0.3, 0.85)))
-	compass.visible = false
+		var pts := PackedVector2Array([Vector2(0, -14), Vector2(11, 9), Vector2(0, 4), Vector2(-11, 9)])
+		compass.draw_colored_polygon(pts, Color(1.0, 0.5, 0.7))
+		pts.append(pts[0])
+		compass.draw_polyline(pts, Color(1, 1, 1), 2.0, true))
 	root.add_child(compass)
 
 	touch_ui = TouchUIScript.new()
@@ -528,83 +673,73 @@ func _build_hud() -> void:
 
 
 func _refresh_hud() -> void:
-	stash_label.text = "STASH  %d planks" % Game.wood
-	cargo_label.text = ("IN TRUCK  %d" % Game.cargo) if Game.cargo > 0 else ""
-	var done := Game.fences_done()
+	planks_label.text = "%d planks" % Game.planks
+	var built := 0
+	var cheapest := 999
+	for s in spots:
+		_refresh_spot_label(s)
+		if s.built:
+			built += 1
+		else:
+			cheapest = mini(cheapest, s.cost)
 	var goal := ""
-	if done >= Game.FENCE_COUNT:
-		goal = "Yard secured  -  garage coming next"
-	elif Game.cargo > 0:
-		goal = "Haul it home: stop on the UNLOAD pad"
-	elif Game.wood >= Game.FENCE_COST:
-		goal = "Walk up to a fence outline to build  %d/%d" % [done, Game.FENCE_COUNT]
+	if Game.races_run == 0:
+		goal = "Race at the pink RACE beacon"
+	elif cheapest <= Game.planks:
+		goal = "Stop on a blue plate to build"
+	elif built < spots.size():
+		goal = "Race for planks - next build %d" % cheapest
 	else:
-		goal = "Street run for lumber  -  fence %d/%d" % [done, Game.FENCE_COUNT]
-	if Game.best_time > 0.0:
-		goal += "\nBest run  %.2fs" % Game.best_time
+		goal = "Everything built - go get air!"
+	goal += "\nBuilt %d/%d" % [built, spots.size()]
+	if Game.races_won > 0:
+		goal += "   Wins %d" % Game.races_won
 	goal_label.text = goal
-	_refresh_pile()
-	car.set_cargo_visual(Game.cargo)
 
 
-func show_msg(text: String, secs := 2.5) -> void:
-	msg_label.text = text
-	msg_label.modulate.a = 1.0
-	msg_timer = secs
+func toast(text: String, secs := 2.5) -> void:
+	toast_label.text = text
+	toast_label.modulate.a = 1.0
+	_toast_timer = secs
 
 
-# --- Loop ------------------------------------------------------------------
+# --- Loop ----------------------------------------------------------------------
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("interact") and not event.is_echo():
 		_handle_interact()
 	elif event.is_action_pressed("reset_progress"):
 		Game.reset_progress()
-		for i in range(fence_built_nodes.size()):
-			if fence_built_nodes[i] != null:
-				fence_built_nodes[i].queue_free()
-				fence_built_nodes[i] = null
-			fence_ghosts[i].visible = true
-		_refresh_hud()
-		show_msg("Progress reset")
-
-
-func current_target() -> Vector3:
-	if cp_index < ROUTE.size():
-		var c: Vector2 = ROUTE[cp_index]
-		return Vector3(c.x, 0, c.y)
-	return PAD_POS
+		get_tree().reload_current_scene()
 
 
 func _physics_process(dt: float) -> void:
 	var cp := car.global_position
-	var in_yard := absf(cp.x) < 16.0 and cp.z > GANTRY_Z + 1.0 and cp.z < 16.0
-	var on_pad := _flat_dist(cp, PAD_POS) < PAD_RADIUS
-	var slow := absf(car.forward_speed) < 2.5
-
-	if race_state == "racing":
-		race_time += dt
-		if cp_index < ROUTE.size():
-			if _flat_dist(cp, current_target()) < ROUTE_RADIUS[cp_index]:
-				cp_index += 1
-				_update_beacons()
-				if cp_index == ROUTE.size():
-					show_msg("Brake on the UNLOAD pad!", 2.0)
-		elif driving and on_pad and slow and not busy:
-			_finish_race()
-	else:
-		if in_yard:
-			start_armed = true
-		if driving and start_armed and not busy and cp.z < GANTRY_Z - 1.0 and absf(cp.x) < 7.0:
-			_start_race()
-
-	if _flat_dist(cp, PAD_POS) > PAD_RADIUS + 3.0:
-		pad_armed = true
-	if race_state == "free" and driving and not busy and pad_armed and on_pad and slow:
-		pad_armed = false
-		_arrive_home(false)
-
-	_collect_pickups()
+	match race_state:
+		"free":
+			if not _in_start_box(cp) or not driving:
+				if _flat_dist(cp, beacon.position) > 18.0:
+					race_armed = true
+			elif race_armed and not busy:
+				start_race()
+		"countdown":
+			countdown -= dt
+			var shown := str(int(ceil(countdown)))
+			if countdown > 0.0 and big_label.text != shown:
+				big_label.text = shown
+				big_label.modulate.a = 1.0
+			if countdown <= 0.0:
+				_go()
+		"racing":
+			race_time += dt
+			_update_progress()
+			if racers[0].done:
+				_finish_race()
+	if _park_timer > 0.0:
+		_park_timer -= dt
+		if _park_timer <= 0.0 and race_state == "free":
+			_park_rivals()
+	_update_spots(dt)
 
 	if not driving and not busy:
 		player.cam_yaw = cam.yaw
@@ -613,291 +748,62 @@ func _physics_process(dt: float) -> void:
 			enter_armed = true
 		if enter_armed and d < 0.9:
 			_enter_car()
-		else:
-			_auto_build(dt)
 
 
 func _process(dt: float) -> void:
 	_t += dt
-	if msg_timer > 0.0:
-		msg_timer -= dt
-		if msg_timer < 0.6:
-			msg_label.modulate.a = clampf(msg_timer / 0.6, 0.0, 1.0)
-	fire_light.light_energy = 1.7 + 0.5 * sin(_t * 13.0) * sin(_t * 7.3)
-
+	if _toast_timer > 0.0:
+		_toast_timer -= dt
+		if _toast_timer < 0.5:
+			toast_label.modulate.a = clampf(_toast_timer / 0.5, 0.0, 1.0)
 	var speed: float = absf(car.forward_speed)
-	cam.fov = lerpf(cam.fov, (68.0 + speed * 0.45) if driving else 62.0, 1.0 - exp(-3.0 * dt))
-	speed_label.text = ("%d KM/H" % int(speed * 3.6)) if driving else ""
+	cam.fov = lerpf(cam.fov, (66.0 + speed * 0.4 + (6.0 if car.boost_time > 0.0 else 0.0)) if driving else 60.0, 1.0 - exp(-3.0 * dt))
+	speed_label.text = ("%d km/h" % int(speed * 3.6)) if driving else ""
 
+	beacon.visible = race_state == "free"
+	beacon.get_node("Tag").position.y = 12.0 + sin(_t * 2.0) * 0.6
 	if race_state == "racing":
-		var leg := "PAD" if cp_index >= ROUTE.size() else "%d/%d" % [cp_index + 1, ROUTE.size()]
-		race_label.text = "%.2f    %s" % [race_time, leg]
-		_update_beacons()
-		var to := current_target() - car.global_position
-		var cam_fwd := -cam.global_transform.basis.z
-		compass.visible = driving
-		compass.rotation = Vector2(cam_fwd.x, cam_fwd.z).angle_to(Vector2(to.x, to.z))
+		var place := place_of(racers[0])
+		var n: int = world.loop.size()
+		var lap := clampi(int(floor(racers[0].prog / float(n))) + 1, 1, LAPS)
+		race_label.text = "POS %d/%d     LAP %d/%d     %.1f" % [place, racers.size(), lap, LAPS, race_time]
+		player_place = place
+	elif race_state == "countdown":
+		race_label.text = "Get ready..."
 	else:
 		race_label.text = ""
-		compass.visible = false
 
-	_update_proxy_lights()
+	# Compass toward the race when you're away from it.
+	var to := beacon.position - car.global_position
+	compass.visible = race_state == "free" and driving and to.length() > 30.0
+	if compass.visible:
+		var cam_fwd := -cam.global_transform.basis.z
+		compass.rotation = Vector2(cam_fwd.x, cam_fwd.z).angle_to(Vector2(to.x, to.z))
+
 	door_marker.visible = not driving and not busy
 	if door_marker.visible:
 		door_marker.global_position = door_point() + Vector3(0, 0.05, 0)
 		door_marker.scale = Vector3.ONE * (1.0 + 0.08 * sin(_t * 5.0))
 
-	var is_touch := touch_ui.visible
-	help_label.visible = not is_touch
+	help_label.visible = not touch_ui.visible
 	if driving:
 		touch_ui.set_mode("car")
-		touch_ui.set_action("EXIT" if speed < 6.0 and not busy else "")
-		help_label.text = "W/S  gas / brake      A/D  steer      SPACE  e-brake      E  hop out"
-		var p := ""
-		if race_state == "free" and Game.cargo > 0:
-			p = "Stop on the UNLOAD pad to drop your planks"
-		elif race_state == "free" and start_armed and _flat_dist(car.global_position, Vector3(0, 0, GANTRY_Z)) < 25.0:
-			p = "Roll out under STREET RUN to start"
-		prompt_label.text = p
+		touch_ui.set_action("HOP OUT" if speed < 6.0 and not busy and race_state == "free" else "")
+		help_label.text = "W/S gas/brake    A/D steer    SPACE drift    E hop out"
 	else:
 		touch_ui.set_mode("foot")
 		touch_ui.set_action("")
-		help_label.text = "WASD  walk      walk to the driver door to drive      stand at a fence outline to build"
-		if build_idx >= 0 and Game.wood < Game.FENCE_COST:
-			prompt_label.text = "Need %d planks (stash %d) - go on a street run" % [Game.FENCE_COST, Game.wood]
-		elif build_idx >= 0:
-			prompt_label.text = "Building fence..."
-		else:
-			prompt_label.text = ""
-	build_bar.visible = not driving and build_idx >= 0 and Game.wood >= Game.FENCE_COST
-	build_bar.value = build_progress
+		help_label.text = "WASD walk    walk to the yellow ring to hop in"
 
-
-func _update_proxy_lights() -> void:
-	var focus: Vector3 = car.global_position if driving else player.global_position
-	var near: Array = city.nearest_lamps(focus, proxy_lights.size())
-	for i in range(proxy_lights.size()):
-		var l: OmniLight3D = proxy_lights[i]
-		if i < near.size():
-			var h: Vector3 = near[i][1]
-			var d := sqrt(float(near[i][0]))
-			l.global_position = h - Vector3(0, 0.6, 0)
-			l.light_energy = 2.2 * clampf(1.0 - (d - 14.0) / 22.0, 0.0, 1.0)
-		else:
-			l.light_energy = 0.0
-
-
-# --- Race ------------------------------------------------------------------
-
-func _start_race() -> void:
-	race_state = "racing"
-	race_time = 0.0
-	cp_index = 0
-	start_armed = false
-	_spawn_course_pickups()
-	_update_beacons()
-	show_msg("GO!  Grab the lumber", 1.5)
-
-
-func _finish_race() -> void:
-	race_state = "free"
-	_clear_course_pickups()
-	_update_beacons()
-	var medal: Array = MEDALS[MEDALS.size() - 1]
-	for m in MEDALS:
-		if race_time <= m[0]:
-			medal = m
-			break
-	var best := Game.record_time(race_time)
-	Game.set_cargo(Game.cargo + int(medal[2]))
-	show_msg("%s  %.2fs%s  ·  +%d bonus planks" % [medal[1], race_time, "  NEW BEST" if best else "", medal[2]], 3.5)
-	pad_armed = false
-	_arrive_home(true)
-
-
-func _cancel_race(reason: String) -> void:
-	race_state = "free"
-	_clear_course_pickups()
-	_update_beacons()
-	show_msg(reason)
-
-
-func _spawn_course_pickups() -> void:
-	_clear_course_pickups()
-	var k := 0
-	for leg in PICKUP_LEGS:
-		var a: Vector2 = leg[0]
-		var b: Vector2 = leg[1]
-		var d := b - a
-		var perp := Vector2(-d.y, d.x).normalized()
-		var n := int(d.length() / 28.0)
-		for j in range(n):
-			var t := 0.18 + 0.64 * (j + 0.5) / float(n)
-			var p: Vector2 = a + d * t + perp * float(LANE_PATTERN[k % LANE_PATTERN.size()])
-			k += 1
-			_add_pickup(Vector3(p.x, 0, p.y), true)
-
-
-func _clear_course_pickups() -> void:
-	for pk in pickups.duplicate():
-		if pk.course:
-			pk.node.queue_free()
-			pickups.erase(pk)
-
-
-func _add_pickup(pos: Vector3, course: bool) -> void:
-	var n := Node3D.new()
-	n.position = pos
-	add_child(n)
-	for i in range(3):
-		var b := Game.box(n, Vector3(1.4, 0.16, 0.24), Vector3(0, 0.1 + i * 0.17, 0.1 * (i % 2)), wood_mats[i % 3])
-		b.rotation.y = 0.1 * (i - 1)
-	var strap := Game.mat(Color(0.1, 0.1, 0.1), 0.6)
-	Game.box(n, Vector3(0.06, 0.55, 0.42), Vector3(-0.4, 0.27, 0.05), strap)
-	Game.box(n, Vector3(0.06, 0.55, 0.42), Vector3(0.4, 0.27, 0.05), strap)
-	var beam := MeshInstance3D.new()
-	var cm := CylinderMesh.new()
-	cm.top_radius = 0.08
-	cm.bottom_radius = 0.3
-	cm.height = 4.0
-	cm.radial_segments = 8
-	beam.mesh = cm
-	var bm := Game.neon(Game.AMBER, 0.8, 0.1)
-	bm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	beam.material_override = bm
-	beam.position = Vector3(0, 2.0, 0)
-	n.add_child(beam)
-	pickups.append({"node": n, "pos": pos, "course": course})
-
-
-func _collect_pickups() -> void:
-	if not driving:
-		return
-	for pk in pickups.duplicate():
-		if _flat_dist(car.global_position, pk.pos) < PICKUP_RADIUS:
-			pickups.erase(pk)
-			var from: Vector3 = pk.node.global_position + Vector3(0, 0.4, 0)
-			pk.node.queue_free()
-			Game.set_cargo(Game.cargo + 1)
-			_fly(from, car.bed_point(), 0.25, 1.5, Callable())
-
-
-func _on_crash(impact: float) -> void:
-	cam.shake = clampf(impact / 20.0, 0.2, 1.0)
-	if Game.cargo <= 0:
-		return
-	var n := mini(Game.cargo, clampi(int(impact / 7.0), 1, 3))
-	Game.set_cargo(Game.cargo - n)
-	var from: Vector3 = car.bed_point()
-	for i in range(n):
-		var a := randf() * TAU
-		var land: Vector3 = car.global_position + Vector3(cos(a), 0, sin(a)) * randf_range(3.5, 6.0)
-		land.y = 0.0
-		_fly(from, land, 0.5, 3.0, _add_pickup.bind(land, false))
-	show_msg("Lost %d plank%s!" % [n, "" if n == 1 else "s"], 1.5)
-
-
-func _fly(from: Vector3, to: Vector3, dur: float, arc: float, on_done: Callable) -> void:
-	var piece := Game.box(self, Vector3(0.8, 0.17, 0.95), from, wood_mats[randi() % wood_mats.size()])
-	piece.rotation = Vector3(randf() * 0.6, randf() * TAU, randf() * 0.6)
-	var step := func(t: float) -> void:
-		piece.global_position = from.lerp(to, t) + Vector3.UP * arc * 4.0 * t * (1.0 - t)
-	var done := func() -> void:
-		piece.queue_free()
-		if on_done.is_valid():
-			on_done.call()
-	var tw := create_tween()
-	tw.tween_method(step, 0.0, 1.0, dur)
-	tw.tween_callback(done)
-
-
-## Truck stopped on the pad: unload everything onto the stash, then hop out.
-func _arrive_home(after_race: bool) -> void:
-	busy = true
-	car.frozen = true
-	var n := Game.cargo
-	if n > 0 and not after_race:
-		show_msg("Unloading %d planks" % n, 1.5)
-	for i in range(n):
-		Game.set_cargo(Game.cargo - 1)
-		var target: Vector3 = stash_pile.to_global(_pile_slot(mini(Game.wood + i, 47)))
-		_fly(car.bed_point(), target, 0.4, 2.5, Game.add_wood.bind(1))
-		await get_tree().create_timer(0.06).timeout
-	if n > 0:
-		await get_tree().create_timer(0.45).timeout
-	car.frozen = false
-	busy = false
-	_exit_car()
-	if Game.fences_done() < Game.FENCE_COUNT and Game.wood >= Game.FENCE_COST:
-		show_msg("Walk up to a fence outline to build", 2.5)
-
-
-func _auto_build(dt: float) -> void:
-	var pp := Vector2(player.global_position.x, player.global_position.z)
-	var best := -1
-	var best_d := BUILD_RANGE
-	for i in range(FENCE_SEGMENTS.size()):
-		if Game.fences_built[i]:
-			continue
-		var seg: Array = FENCE_SEGMENTS[i]
-		var d := _seg_dist(pp, seg[0], seg[1])
-		if d < best_d:
-			best_d = d
-			best = i
-	if best != build_idx:
-		build_progress = 0.0
-	build_idx = best
-	if best < 0 or Game.wood < Game.FENCE_COST:
-		build_progress = 0.0
-		return
-	build_progress += dt / BUILD_TIME
-	if build_progress >= 1.0:
-		build_progress = 0.0
-		_build_fence(best)
-
-
-func _build_fence(i: int) -> void:
-	if not Game.spend_wood(Game.FENCE_COST):
-		return
-	Game.fences_built[i] = true
-	Game.save_game()
-	var seg: Array = FENCE_SEGMENTS[i]
-	var mid: Vector2 = (seg[0] + seg[1]) / 2.0
-	for k in range(Game.FENCE_COST):
-		var from: Vector3 = stash_pile.to_global(_pile_slot(Game.wood + k)) + Vector3(0, 0.3, 0)
-		_fly(from, Vector3(mid.x, 1.0, mid.y), 0.35 + 0.08 * k, 2.5, Callable())
-	_place_fence.call_deferred(i, true)
-	build_idx = -1
-	_refresh_hud()
-	if Game.fences_done() >= Game.FENCE_COUNT:
-		show_msg("Yard secured  ·  garage unlocks next", 4.0)
-	else:
-		show_msg("Fence %d/%d" % [Game.fences_done(), Game.FENCE_COUNT], 1.2)
-
-
-# --- Car / foot ------------------------------------------------------------
 
 func _flat_dist(a: Vector3, b: Vector3) -> float:
 	return Vector2(a.x - b.x, a.z - b.z).length()
 
 
-func _seg_dist(p: Vector2, a: Vector2, b: Vector2) -> float:
-	var ab := b - a
-	var t := clampf((p - a).dot(ab) / ab.length_squared(), 0.0, 1.0)
-	return p.distance_to(a + ab * t)
-
-
-## Driver's door, on the ground: walk into it to hop in.
 func door_point() -> Vector3:
-	var p := car.to_global(Vector3(-1.35, 0, -0.45))
+	var p := car.to_global(Vector3(-1.7, 0, -0.3))
 	p.y = 0.0
 	return p
-
-
-## Distance from p to the truck's footprint.
-func _car_gap(p: Vector3) -> float:
-	var l := car.to_local(p)
-	return Vector2(maxf(absf(l.x) - 1.0, 0.0), maxf(absf(l.z) - 2.4, 0.0)).length()
 
 
 func _handle_interact() -> void:
@@ -905,11 +811,11 @@ func _handle_interact() -> void:
 		return
 	if driving:
 		if absf(car.forward_speed) > 6.0:
-			show_msg("Slow down to hop out", 1.2)
+			toast("Slow down to hop out", 1.2)
 			return
 		if race_state != "free":
-			_cancel_race("Run abandoned")
-		_exit_car()
+			cancel_race("Race abandoned")
+		exit_car()
 	elif _flat_dist(player.global_position, door_point()) < 2.0:
 		_enter_car()
 
@@ -923,32 +829,32 @@ func _set_player_active(on: bool) -> void:
 		player.global_position = Vector3(0, -50, 0)
 
 
-func _exit_car() -> void:
+func exit_car() -> void:
 	driving = false
 	enter_armed = false
 	car.driver_active = false
-	var door: Vector3 = car.to_global(Vector3(-1.05, 0.05, -0.45))
-	var out: Vector3 = car.to_global(Vector3(-2.0, 0.05, -0.45))
+	var door: Vector3 = car.to_global(Vector3(-1.1, 0.05, -0.3))
+	var out: Vector3 = car.to_global(Vector3(-2.3, 0.05, -0.3))
 	_set_player_active(true)
 	player.global_position = door
 	player.rotation.y = car.rotation.y + PI / 2
 	player.velocity = Vector3.ZERO
-	player.scale = Vector3.ONE * 0.6
+	player.scale = Vector3.ONE * 0.5
 	var tw := create_tween().set_parallel()
-	tw.tween_property(player, "global_position", out, 0.22).set_ease(Tween.EASE_OUT)
-	tw.tween_property(player, "scale", Vector3.ONE, 0.22)
+	tw.tween_property(player, "global_position", out, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_property(player, "scale", Vector3.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	cam.target = player
 	cam.follow_heading = false
 	cam.dist = 7.0
-	cam.height = 5.0
+	cam.height = 4.5
 
 
 func _enter_car() -> void:
 	busy = true
-	var door: Vector3 = car.to_global(Vector3(-1.05, 0.05, -0.45))
+	var door: Vector3 = car.to_global(Vector3(-1.1, 0.05, -0.3))
 	var tw := create_tween().set_parallel()
 	tw.tween_property(player, "global_position", door, 0.16)
-	tw.tween_property(player, "scale", Vector3.ONE * 0.5, 0.16)
+	tw.tween_property(player, "scale", Vector3.ONE * 0.4, 0.16)
 	await tw.finished
 	player.scale = Vector3.ONE
 	_set_player_active(false)
@@ -957,5 +863,5 @@ func _enter_car() -> void:
 	car.driver_active = true
 	cam.target = car
 	cam.follow_heading = true
-	cam.dist = 7.5
-	cam.height = 3.2
+	cam.dist = 8.0
+	cam.height = 3.4

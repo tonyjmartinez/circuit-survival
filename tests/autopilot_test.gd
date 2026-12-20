@@ -1,27 +1,30 @@
 extends Node
-## Headless gameplay test. Drives the full loop with an autopilot:
-##   roll out -> street run collecting lumber -> stop on UNLOAD pad (finish)
-##   -> auto unload + auto hop-out -> walk to a fence outline (auto build)
-##   -> walk into the truck (auto enter) -> crash into a wall with cargo (spill).
+## Headless gameplay test for v0.3. An autopilot plays the loop:
+##   drive into the RACE start box -> countdown -> 2 laps vs 3 AI rivals
+##   -> planks by place -> stop on build plates (boost pad + ramp get built)
+##   -> full-throttle run over the boost and off the ramp (boost + air time)
+##   -> hop out, walk away, walk back into the driver door (auto hop-in).
 ## Prints one line per check and TEST PASS / TEST FAIL; exit code 0/1.
 ## Run: godot --headless --fixed-fps 60 res://tests/autopilot_test.tscn
 
-const TIMEOUT_FRAMES := 60 * 180
+const TIMEOUT_FRAMES := 60 * 260
 
 var main: Node3D
 var frames := 0
 var phase := "to_start"
 var phase_frames := 0
-var max_cargo := 0
-var stash_after_unload := 0
 var failures: Array = []
 var waypoints: Array = []
+var max_air := 0.0
+var rivals_moved := 0.0
+var planks_before := 0
 
 
 func _ready() -> void:
 	Game.reset_progress()
 	main = load("res://main.tscn").instantiate()
 	add_child(main)
+	main.car.landed.connect(func(t: float) -> void: max_air = maxf(max_air, t))
 
 
 func check(name: String, ok: bool, detail := "") -> void:
@@ -33,6 +36,7 @@ func check(name: String, ok: bool, detail := "") -> void:
 func goto(p: String) -> void:
 	phase = p
 	phase_frames = 0
+	waypoints = []
 
 
 func finish() -> void:
@@ -41,7 +45,7 @@ func finish() -> void:
 	get_tree().quit(0 if failures.is_empty() else 1)
 
 
-func drive_to(target: Vector3, max_speed: float, stop := false) -> void:
+func drive_to(target: Vector3, max_speed: float, stop := false) -> float:
 	var car: CharacterBody3D = main.car
 	var to := target - car.global_position
 	to.y = 0
@@ -49,15 +53,24 @@ func drive_to(target: Vector3, max_speed: float, stop := false) -> void:
 	var ang := fwd.signed_angle_to(to, Vector3.UP)
 	var speed: float = car.forward_speed
 	var desired := max_speed
-	if to.length() < 28.0 and not stop:
-		desired = minf(desired, 15.0)
-	if absf(ang) > 0.4:
-		desired = minf(desired, 10.0)
+	if absf(ang) > 0.5:
+		desired = minf(desired, 9.0)
 	if stop:
-		desired = minf(desired, maxf(to.length() * 0.8 - 0.5, 0.0))
-	var brake := speed > desired + 2.0
+		desired = minf(desired, maxf(to.length() * 0.9 - 0.4, 0.0))
+	var brake := speed > desired + 1.5
 	Game.touch_move = Vector2(clampf(-ang * 2.5, -1, 1), -1.0 if brake else 0.0)
-	Game.touch_gas = speed < desired - 0.5 and not brake
+	Game.touch_gas = speed < desired - 0.3 and not brake
+	return to.length()
+
+
+func follow_waypoints(max_speed: float, stop_last := true) -> bool:
+	var last := waypoints.size() == 1
+	var d := drive_to(waypoints[0], max_speed, stop_last and last)
+	if d < (2.0 if last else 6.0):
+		if last:
+			return true
+		waypoints.pop_front()
+	return false
 
 
 func walk_to(target: Vector3) -> float:
@@ -77,67 +90,96 @@ func idle() -> void:
 	Game.touch_gas = false
 
 
+func place_car(pos: Vector3, yaw: float) -> void:
+	main.car.global_transform = Transform3D(Basis(Vector3.UP, yaw), pos)
+	main.car.velocity = Vector3.ZERO
+	main.cam.yaw = yaw
+	main.cam.snap()
+
+
 func _physics_process(_dt: float) -> void:
 	frames += 1
 	phase_frames += 1
-	max_cargo = maxi(max_cargo, Game.cargo)
+	var w = main.world
 	match phase:
 		"to_start":
-			drive_to(Vector3(0, 0, -32), 12.0)
+			if waypoints.is_empty():
+				waypoints = [Vector3(0, 0, -30), Vector3(-12, 0, -35.5), Vector3(-42, 0, -35.5)]
+			follow_waypoints(12.0, false)
+			if main.race_state == "countdown":
+				check("driving into the RACE box starts a countdown", true)
+				goto("countdown")
+		"countdown":
+			idle()
 			if main.race_state == "racing":
-				check("rolling out of the yard starts the run", true)
+				check("countdown hands over to the race", main.racers.size() == 4, "%d racers" % main.racers.size())
 				goto("race")
 		"race":
-			var final: bool = main.cp_index >= main.ROUTE.size()
-			drive_to(main.current_target(), 26.0, final)
+			var rc: Dictionary = main.racers[0]
+			var speed: float = absf(main.car.forward_speed)
+			var look := int((8.0 + speed * 0.45) / 2.0)
+			var turn: float = w.tangent_at(rc.idx + 4).angle_to(w.tangent_at(rc.idx + 26))
+			var target_speed := lerpf(33.0, 15.0, clampf(turn / 1.1, 0.0, 1.0))
+			drive_to(w.point_at(rc.idx + look), target_speed)
+			if phase_frames == 60 * 10:
+				var moved := 0.0
+				for r in main.rivals:
+					moved += r.global_position.distance_to(Vector3(-8, 0, -40))
+				rivals_moved = moved / main.rivals.size()
+				check("rival cars race too", rivals_moved > 80.0, "avg %.0f m from grid after 10 s" % rivals_moved)
 			if main.race_state == "free":
-				check("run finishes by stopping on the UNLOAD pad", true, "time %.2fs" % Game.best_time)
-				check("lumber collected on the course", max_cargo >= 10, "peak cargo %d" % max_cargo)
-				goto("unload")
-		"unload":
-			idle()
-			if not main.driving and not main.busy:
-				check("auto unload moved cargo to stash", Game.cargo == 0 and Game.wood >= 10, "stash %d" % Game.wood)
-				check("auto hop-out after unloading", main.player.visible)
-				stash_after_unload = Game.wood
-				goto("walk_build")
-		"walk_build":
-			# Walk around the back of the truck (away from the driver door),
-			# then to the NW fence outline.
+				var others := []
+				for k in range(1, main.racers.size()):
+					var o: Dictionary = main.racers[k]
+					others.append("%.1fs" % o.time if o.done else "%d%%" % int(100.0 * o.prog / (main.LAPS * w.loop.size())))
+				check("race finishes after %d laps" % main.LAPS, Game.races_run == 1,
+					"place %d, %.1fs; rivals %s" % [main.last_place, Game.best_time, ", ".join(others)])
+				check("planks awarded by place", Game.planks == main.REWARDS[main.last_place - 1], "%d planks" % Game.planks)
+				goto("build")
+		"build":
 			if waypoints.is_empty():
-				waypoints = [main.car.to_global(Vector3(-2.8, 0, 0.6)), main.car.to_global(Vector3(-2.8, 0, 3.8)),
-					main.car.to_global(Vector3(2.8, 0, 3.8)), Vector3(-10.5, 0, -14.8)]
-			if walk_to(waypoints[0]) < 0.6 and waypoints.size() > 1:
-				waypoints.pop_front()
-			if Game.fences_done() == 1:
-				check("walking to a fence outline builds it", Game.fences_built[0] and Game.wood == stash_after_unload - Game.FENCE_COST,
-					"stash %d" % Game.wood)
-				waypoints = []
-				goto("walk_car")
-		"walk_car":
+				Game.add_planks(20)
+				planks_before = Game.planks
+				place_car(Vector3(0, 0.05, 5), PI / 2)  # home, facing the stunt park (west)
+				waypoints = [main.spot("boost_park").plate]
+			if follow_waypoints(14.0) and main.spot("boost_park").built:
+				waypoints = [main.spot("ramp_small").plate]
+			if main.spot("ramp_small").built and Game.ramps.size() == 1:
+				var cost: int = main.spot("boost_park").cost + main.spot("ramp_small").cost
+				check("stopping on blue plates builds a boost pad and a ramp", Game.boosts.size() == 1 and Game.planks == planks_before - cost,
+					"planks %d -> %d" % [planks_before, Game.planks])
+				goto("jump")
+		"jump":
+			if phase_frames == 40:
+				place_car(Vector3(8, 0.05, 5), PI / 2)
+			if phase_frames > 40:
+				drive_to(Vector3(-140, 0, 5), 60.0)
+			if max_air > 0.7 and main.car.is_on_floor():
+				check("boost pad fires", main.boosts_hit >= 1, "%d boosts" % main.boosts_hit)
+				check("ramp launches the car (air time pays planks)", main.air_awarded > 0, "air %.2fs, +%d" % [max_air, main.air_awarded])
+				goto("stop")
+			elif phase_frames > 60 * 12:
+				check("ramp launches the car", false, "max air %.2f boosts %d pos %s" % [max_air, main.boosts_hit, main.car.global_position])
+				finish()
+				return
+		"stop":
+			Game.touch_gas = false
+			Game.touch_move = Vector2(0, -1)
+			if absf(main.car.forward_speed) < 1.0:
+				idle()
+				main._handle_interact()
+				check("hop out when stopped", not main.driving and main.player.visible)
+				goto("walk")
+		"walk":
 			if waypoints.is_empty():
-				waypoints = [main.car.to_global(Vector3(2.8, 0, 3.8)), main.car.to_global(Vector3(-2.8, 0, 3.8)), main.door_point()]
+				waypoints = [main.car.to_global(Vector3(-5.5, 0, -0.3)), main.door_point()]
 			if walk_to(waypoints[0]) < 0.6 and waypoints.size() > 1:
 				waypoints.pop_front()
 			if main.driving and not main.busy:
-				check("walking into the truck auto-enters", true)
-				Game.set_cargo(6)
-				goto("crash")
-		"crash":
-			drive_to(Vector3(0, 0, -70), 30.0)
-			var spilled := 0
-			for pk in main.pickups:
-				if not pk.course:
-					spilled += 1
-			if Game.cargo < 6 and spilled > 0:
-				check("crash spills cargo onto the road", true, "cargo %d, %d on road" % [Game.cargo, spilled])
+				check("walking into the driver door hops back in", true)
 				idle()
 				finish()
 				return
-			if phase_frames > 60 * 15:
-				check("crash spills cargo onto the road", false, "cargo %d" % Game.cargo)
-				finish()
-				return
 	if frames > TIMEOUT_FRAMES:
-		check("timeout in phase " + phase, false, "race=%s cp=%d pos=%s" % [main.race_state, main.cp_index, main.car.global_position])
+		check("timeout in phase " + phase, false, "race=%s pos=%s" % [main.race_state, main.car.global_position])
 		finish()

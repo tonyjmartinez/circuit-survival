@@ -1,114 +1,266 @@
 extends CharacterBody3D
-## Beat-up pickup truck with arcade handling. Throttle, brake/reverse, steering
-## and an e-brake that drops grip so you can slide. The bed visibly fills with
-## the planks you're hauling; hard hits emit `crashed`.
+## Chunky toy car. Arcade "bicycle model" handling: steering is limited to
+## what the tyres can hold (planted), the e-brake breaks grip (slide), the
+## body rolls/pitches, front wheels steer, rear wheels smoke. Rides player-
+## built ramps (Game.ramps) for air time, and boost pads (Game.boosts).
+## Driven by the player (Game input) or by an AI following `ai_path`.
 
 signal crashed(impact: float)
+signal landed(air_time: float)
+signal boosted
 
-const MAX_SPEED := 33.0
+const MAX_SPEED := 34.0
 const REVERSE_MAX := 10.0
-const ACCEL := 19.0
-const BRAKE := 38.0
-const COAST := 4.0
-const TURN_RATE := 2.3
-const GRIP := 9.0
-const DRIFT_GRIP := 1.2
-const GRAVITY := 25.0
-const CRASH_LOSS := 8.0
-const BED_SLOTS := 24
+const ACCEL := 17.0
+const BRAKE := 34.0
+const COAST := 2.5
+const WHEELBASE := 2.6
+const MAX_STEER := 0.55
+const GRIP := 32.0
+const DRIFT_GRIP := 7.0
+const GRAVITY := 24.0
+const STEER_RATE := 4.5
+const STEER_RETURN := 7.0
+const OFFROAD_FACTOR := 0.7
 
+@export var body_color := Game.ORANGE
+
+var is_player := true
 var driver_active := true
 var frozen := false
 var forward_speed := 0.0
+var sliding := false
+var airborne := false
+var air_time := 0.0
+var boost_time := 0.0
+var offroad := false
+var world: Node  # for road_distance / AI path
 
-var _tail_mat: StandardMaterial3D
-var _bed: Node3D
-var _wood_mats: Array = []
+# AI
+var ai_skill := 1.0   # multiplier on target speed
+var ai_idx := -1
+
+var _steer := 0.0
+var _on_ramp := false
+var _ramp_slope := 0.0
 var _crash_cooldown := 0.0
+var _prev_f := 0.0
+var _prev_l := 0.0
+var _pivot: Node3D
+var _front_wheels: Array = []
+var _all_wheels: Array = []
+var _wheel_spin := 0.0
+var _squash := 0.0
+var _smoke: CPUParticles3D
+var _flame: MeshInstance3D
+var _tail_mat: StandardMaterial3D
+var _skids: MultiMesh
+var _skid_i := 0
+var _skid_timer := 0.0
+var _audio: AudioStreamPlayer
+var _audio_pb: AudioStreamGeneratorPlayback
+var _phase := 0.0
 
 
 func _ready() -> void:
 	var cs := CollisionShape3D.new()
 	var shape := BoxShape3D.new()
-	shape.size = Vector3(2.0, 1.2, 4.8)
+	shape.size = Vector3(2.1, 1.2, 4.0)
 	cs.shape = shape
-	cs.position = Vector3(0, 0.8, 0)
+	cs.position = Vector3(0, 0.85, 0)
 	add_child(cs)
-	floor_snap_length = 0.5
+	floor_snap_length = 0.4
 	_build_visuals()
+	_build_fx()
+	if is_player:
+		_build_audio()
 
 
 func _build_visuals() -> void:
-	var paint := Game.mat(Color(0.32, 0.46, 0.44), 0.45, 0.25)
-	var rust := Game.mat(Color(0.25, 0.12, 0.05), 0.95, 0.2)
-	var trim := Game.mat(Color(0.5, 0.5, 0.5), 0.3, 0.9)
-	var glass := Game.mat(Color(0.03, 0.04, 0.05), 0.05, 0.8)
-	var black := Game.mat(Color(0.03, 0.03, 0.03), 0.9)
-	Game.box(self, Vector3(2.0, 0.7, 4.8), Vector3(0, 0.78, 0), paint)
-	Game.box(self, Vector3(2.02, 0.18, 1.1), Vector3(0, 0.55, 1.6), rust)
-	Game.box(self, Vector3(1.9, 0.18, 1.6), Vector3(0, 1.22, -0.45), paint)
-	Game.box(self, Vector3(1.92, 0.42, 1.45), Vector3(0, 1.52, -0.45), glass)
-	Game.box(self, Vector3(1.9, 0.12, 1.55), Vector3(0, 1.78, -0.45), paint)
-	for x in [-0.96, 0.96]:
-		Game.box(self, Vector3(0.08, 0.42, 2.1), Vector3(x, 1.34, 1.3), paint)
-	Game.box(self, Vector3(2.0, 0.42, 0.08), Vector3(0, 1.34, 2.36), paint)
-	Game.box(self, Vector3(2.1, 0.22, 0.2), Vector3(0, 0.55, -2.45), trim)
-	Game.box(self, Vector3(2.1, 0.22, 0.2), Vector3(0, 0.55, 2.45), trim)
-	var head := Game.neon(Color(1.0, 0.95, 0.8), 5.0)
-	Game.box(self, Vector3(0.38, 0.2, 0.05), Vector3(-0.68, 0.92, -2.42), head)
-	Game.box(self, Vector3(0.38, 0.2, 0.05), Vector3(0.68, 0.92, -2.42), head)
-	_tail_mat = Game.neon(Game.RED, 1.5)
-	Game.box(self, Vector3(0.25, 0.3, 0.05), Vector3(-0.85, 0.95, 2.42), _tail_mat)
-	Game.box(self, Vector3(0.25, 0.3, 0.05), Vector3(0.85, 0.95, 2.42), _tail_mat)
-	var hub := Game.mat(Color(0.35, 0.35, 0.35), 0.4, 0.8)
-	for x in [-0.95, 0.95]:
-		for z in [-1.5, 1.5]:
-			var w := MeshInstance3D.new()
-			var cm := CylinderMesh.new()
-			cm.top_radius = 0.45
-			cm.bottom_radius = 0.45
-			cm.height = 0.32
-			cm.radial_segments = 12
-			w.mesh = cm
-			w.material_override = black
-			w.rotation.z = PI / 2
-			w.position = Vector3(x, 0.45, z)
-			add_child(w)
-			Game.box(self, Vector3(0.34, 0.3, 0.3), Vector3(x * 1.01, 0.45, z), hub)
-
-	var lamp := SpotLight3D.new()
-	lamp.position = Vector3(0, 0.95, -2.5)
-	lamp.light_color = Color(1.0, 0.92, 0.78)
-	lamp.light_energy = 4.0
-	lamp.spot_range = 32.0
-	lamp.spot_angle = 32.0
-	lamp.rotation.x = deg_to_rad(-7)
-	add_child(lamp)
-
-	_bed = Node3D.new()
-	add_child(_bed)
-	for c in [Color(0.42, 0.28, 0.15), Color(0.5, 0.35, 0.2), Color(0.36, 0.23, 0.12)]:
-		_wood_mats.append(Game.mat(c, 0.9))
-
-
-## World position of the top of the cargo pile (for fly-in/out effects).
-func bed_point() -> Vector3:
-	return to_global(Vector3(0, 1.4 + 0.2 * (_bed.get_child_count() / 4), 1.3))
+	_pivot = Node3D.new()
+	add_child(_pivot)
+	var paint := Game.mat(body_color, 0.55)
+	var paint_dark := Game.mat(body_color.darkened(0.25), 0.5)
+	var glass := Game.mat(Color(0.6, 0.85, 1.0), 0.15)
+	var tyre := Game.mat(Color(0.16, 0.15, 0.18), 0.9)
+	var hub := Game.mat(Color(0.96, 0.96, 0.96), 0.4)
+	# Rounded body: a capsule lying along z, squashed.
+	var body := CapsuleMesh.new()
+	body.radius = 1.0
+	body.height = 4.0
+	body.radial_segments = 20
+	body.rings = 6
+	var b := MeshInstance3D.new()
+	b.mesh = body
+	b.material_override = paint
+	b.rotation.x = PI / 2
+	b.scale = Vector3(1.05, 1.0, 0.55)
+	b.position = Vector3(0, 0.95, 0.05)
+	_pivot.add_child(b)
+	# Cabin bubble
+	var cab := Game.sphere(_pivot, 0.95, Vector3(0, 1.55, 0.35), glass, true, 0.75)
+	cab.scale = Vector3(0.95, 1.0, 1.25)
+	Game.box(_pivot, Vector3(1.5, 0.12, 0.9), Vector3(0, 2.05, 0.45), paint, true)
+	Game.box(_pivot, Vector3(2.15, 0.35, 0.5), Vector3(0, 0.6, -1.95), paint_dark, true)
+	Game.box(_pivot, Vector3(2.15, 0.35, 0.5), Vector3(0, 0.6, 2.0), paint_dark, true)
+	var lamp := Game.glow(Color(1, 1, 0.85), 1.2)
+	Game.sphere(_pivot, 0.2, Vector3(-0.65, 0.95, -2.0), lamp)
+	Game.sphere(_pivot, 0.2, Vector3(0.65, 0.95, -2.0), lamp)
+	_tail_mat = Game.glow(Color(1, 0.25, 0.25), 0.6)
+	Game.box(_pivot, Vector3(0.45, 0.2, 0.08), Vector3(-0.6, 1.0, 2.1), _tail_mat)
+	Game.box(_pivot, Vector3(0.45, 0.2, 0.08), Vector3(0.6, 1.0, 2.1), _tail_mat)
+	# Spoiler
+	Game.box(_pivot, Vector3(1.8, 0.1, 0.5), Vector3(0, 1.75, 1.85), paint_dark, true)
+	for x in [-0.7, 0.7]:
+		Game.box(_pivot, Vector3(0.1, 0.4, 0.2), Vector3(x, 1.5, 1.85), paint_dark)
+	# Chunky wheels
+	for x in [-1.0, 1.0]:
+		for z in [-1.3, 1.3]:
+			var steer_pivot := Node3D.new()
+			steer_pivot.position = Vector3(x, 0.55, z)
+			add_child(steer_pivot)
+			var spin := Node3D.new()
+			steer_pivot.add_child(spin)
+			var t := Game.cylinder(spin, 0.55, 0.55, 0.5, Vector3.ZERO, tyre, true, 18)
+			t.rotation.z = PI / 2
+			var h := Game.cylinder(spin, 0.3, 0.3, 0.52, Vector3.ZERO, hub, false, 12)
+			h.rotation.z = PI / 2
+			Game.box(spin, Vector3(0.53, 0.12, 0.5), Vector3.ZERO, Game.mat(body_color.lightened(0.2)))
+			_all_wheels.append(spin)
+			if z < 0.0:
+				_front_wheels.append(steer_pivot)
 
 
-func set_cargo_visual(n: int) -> void:
-	n = mini(n, BED_SLOTS)
-	while _bed.get_child_count() > n:
-		var c := _bed.get_child(_bed.get_child_count() - 1)
-		_bed.remove_child(c)
-		c.queue_free()
-	while _bed.get_child_count() < n:
-		var i := _bed.get_child_count()
-		var layer := i / 4
-		var slot := i % 4
-		var p := Vector3(-0.44 + 0.88 * (slot % 2), 1.22 + 0.19 * layer, 0.8 + 1.0 * (slot / 2))
-		var b := Game.box(_bed, Vector3(0.82, 0.17, 0.95), p, _wood_mats[i % _wood_mats.size()])
-		b.rotation.y = randf_range(-0.12, 0.12)
+func _build_fx() -> void:
+	_smoke = CPUParticles3D.new()
+	_smoke.amount = 40
+	_smoke.lifetime = 0.9
+	_smoke.emitting = false
+	_smoke.local_coords = false
+	_smoke.position = Vector3(0, 0.3, 1.4)
+	_smoke.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	_smoke.emission_box_extents = Vector3(1.0, 0.1, 0.2)
+	_smoke.direction = Vector3(0, 1, 0.5)
+	_smoke.spread = 30.0
+	_smoke.initial_velocity_min = 1.0
+	_smoke.initial_velocity_max = 2.5
+	_smoke.gravity = Vector3(0, 0.6, 0)
+	_smoke.scale_amount_min = 0.6
+	_smoke.scale_amount_max = 1.2
+	var curve := Curve.new()
+	curve.add_point(Vector2(0, 0.4))
+	curve.add_point(Vector2(0.5, 1.0))
+	curve.add_point(Vector2(1, 0.0))
+	_smoke.scale_amount_curve = curve
+	var puff := SphereMesh.new()
+	puff.radius = 0.45
+	puff.height = 0.9
+	puff.radial_segments = 8
+	puff.rings = 4
+	_smoke.mesh = puff
+	_smoke.material_override = Game.mat(Color(1, 1, 1, 0.75))
+	add_child(_smoke)
+
+	_flame = Game.cylinder(self, 0.0, 0.35, 1.2, Vector3(0, 0.8, 2.6), Game.glow(Color(1.0, 0.6, 0.2), 3.0, 0.9))
+	_flame.rotation.x = -PI / 2
+	_flame.visible = false
+
+	_skids = MultiMesh.new()
+	_skids.transform_format = MultiMesh.TRANSFORM_3D
+	var q := PlaneMesh.new()
+	q.size = Vector2(0.4, 0.7)
+	_skids.mesh = q
+	_skids.instance_count = 300
+	for i in range(_skids.instance_count):
+		_skids.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ZERO), Vector3.ZERO))
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = _skids
+	mmi.material_override = Game.mat(Color(0.2, 0.2, 0.25, 0.35))
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.top_level = true
+	add_child(mmi)
+
+
+func _build_audio() -> void:
+	var gen := AudioStreamGenerator.new()
+	gen.mix_rate = 22050.0
+	gen.buffer_length = 0.12
+	_audio = AudioStreamPlayer.new()
+	_audio.stream = gen
+	_audio.volume_db = -14.0
+	_audio.playback_type = AudioServer.PLAYBACK_TYPE_STREAM  # generators can't be web samples
+	add_child(_audio)
+	_audio.play()
+	_audio_pb = _audio.get_stream_playback()
+
+
+func _process(_dt: float) -> void:
+	if _audio_pb == null:
+		return
+	var n := _audio_pb.get_frames_available()
+	var speed := absf(forward_speed)
+	var freq := 55.0 + speed * 4.2 + (18.0 if driver_active and Game.is_gas() else 0.0)
+	var vol := 0.0 if not driver_active else 0.22
+	var screech := 0.12 if sliding else 0.0
+	for i in range(n):
+		_phase = fmod(_phase + freq / 22050.0, 1.0)
+		var saw := _phase * 2.0 - 1.0
+		var s := (sin(_phase * TAU) * 0.6 + saw * 0.25) * vol + randf_range(-1.0, 1.0) * screech
+		_audio_pb.push_frame(Vector2(s, s))
+
+
+# --- Ground height from ramps -----------------------------------------------
+
+func _ramp_height(p: Vector3) -> Array:
+	# Returns [height, slope] of the highest ramp surface under p (or [0, 0]).
+	var best := [0.0, 0.0]
+	for r in Game.ramps:
+		var d: Vector3 = p - r.pos
+		var along: float = d.x * r.dir.x + d.z * r.dir.z
+		var lateral: float = d.x * r.dir.z - d.z * r.dir.x
+		if absf(lateral) <= r.width * 0.5 and along >= -r.length * 0.5 and along <= r.length * 0.5:
+			var h: float = r.height * (along + r.length * 0.5) / r.length
+			if h > best[0]:
+				best = [h, r.height / r.length]
+	return best
+
+
+func _on_boost(p: Vector3) -> bool:
+	for b in Game.boosts:
+		var d: Vector3 = p - b.pos
+		var along: float = d.x * b.dir.x + d.z * b.dir.z
+		var lateral: float = d.x * b.dir.z - d.z * b.dir.x
+		if absf(lateral) <= b.width * 0.5 and absf(along) <= b.length * 0.5:
+			return true
+	return false
+
+
+# --- Driving -------------------------------------------------------------------
+
+func _inputs() -> Array:
+	# [steer, gas, brake, ebrake]
+	if frozen or not driver_active:
+		return [0.0, false, false, false]
+	if is_player:
+		return [Game.get_move().x, Game.is_gas(), Game.is_brake(), Game.is_ebrake()]
+	return _ai_inputs()
+
+
+func _ai_inputs() -> Array:
+	if world == null:
+		return [0.0, false, false, false]
+	ai_idx = world.nearest_index(global_position, ai_idx)
+	var speed := absf(forward_speed)
+	var look := int((8.0 + speed * 0.45) / 2.0)
+	var target: Vector3 = world.point_at(ai_idx + look)
+	var to := target - global_position
+	var fwd := -global_transform.basis.z
+	var ang := fwd.signed_angle_to(Vector3(to.x, 0, to.z), Vector3.UP)
+	var t0: Vector3 = world.tangent_at(ai_idx + 4)
+	var t1: Vector3 = world.tangent_at(ai_idx + 26)
+	var turn := t0.angle_to(t1)
+	var target_speed := lerpf(MAX_SPEED * 0.95, 15.0, clampf(turn / 1.1, 0.0, 1.0)) * ai_skill
+	return [clampf(-ang * 2.4, -1.0, 1.0), speed < target_speed, speed > target_speed + 4.0, false]
 
 
 func _physics_process(dt: float) -> void:
@@ -116,17 +268,16 @@ func _physics_process(dt: float) -> void:
 	if frozen:
 		velocity = Vector3.ZERO
 		forward_speed = 0.0
+		sliding = false
+		_smoke.emitting = false
 		return
-
-	var steer := 0.0
-	var gas := false
-	var braking := false
-	var ebrake := false
-	if driver_active:
-		steer = Game.get_move().x
-		gas = Game.is_gas()
-		braking = Game.is_brake()
-		ebrake = Game.is_ebrake()
+	var inp := _inputs()
+	var steer_target: float = inp[0]
+	var gas: bool = inp[1]
+	var braking: bool = inp[2]
+	var ebrake: bool = inp[3]
+	var rate := STEER_RATE if absf(steer_target) > absf(_steer) else STEER_RETURN
+	_steer = move_toward(_steer, steer_target, rate * dt)
 
 	var fwd := -global_transform.basis.z
 	var right := global_transform.basis.x
@@ -134,43 +285,128 @@ func _physics_process(dt: float) -> void:
 	var f := hv.dot(fwd)
 	var l := hv.dot(right)
 
-	if gas and not braking:
-		f += ACCEL * dt * (1.0 - clampf(f / MAX_SPEED, 0.0, 1.0) * 0.6)
-	elif braking:
-		if f > 0.5:
-			f -= BRAKE * dt
+	# Ramps: ride the surface, launch off the top.
+	var rh := _ramp_height(global_position)
+	var was_on_ramp := _on_ramp
+	_on_ramp = rh[0] > 0.05 and global_position.y >= rh[0] - 0.6 and global_position.y <= rh[0] + 0.35
+	if _on_ramp:
+		_ramp_slope = rh[1]
+	var grounded := is_on_floor() or _on_ramp
+
+	if world != null:
+		offroad = world.road_distance(global_position) > 8.6
+	var vmax := MAX_SPEED * (OFFROAD_FACTOR if offroad else 1.0)
+	if boost_time > 0.0:
+		boost_time -= dt
+		vmax = MAX_SPEED * 1.4
+
+	if grounded:
+		if gas and not braking:
+			var push := ACCEL * (1.0 - pow(clampf(f / vmax, 0.0, 1.0), 2.0))
+			f += push * dt * (1.8 if boost_time > 0.0 else 1.0)
+		elif braking:
+			f -= (BRAKE if f > 0.5 else ACCEL * 0.6) * dt
 		else:
-			f -= ACCEL * 0.6 * dt
+			f = move_toward(f, 0.0, COAST * dt)
+		if f > vmax:
+			f = move_toward(f, vmax, 12.0 * dt)
+		if ebrake:
+			f = move_toward(f, 0.0, 6.0 * dt)
+		f = maxf(f, -REVERSE_MAX)
+		var grip := (DRIFT_GRIP if ebrake else GRIP) * (0.75 if offroad else 1.0)
+		var scrub := minf(absf(l), grip * dt)
+		l = move_toward(l, 0.0, grip * dt)
+		if absf(l) > 3.0:
+			f -= scrub * 0.15 * signf(f)
+		var v2 := maxf(f * f, 1.0)
+		var max_delta := MAX_STEER * 0.9 if ebrake else minf(MAX_STEER, atan(GRIP * 1.05 * WHEELBASE / v2))
+		var yaw_rate := f * tan(_steer * max_delta) / WHEELBASE
+		if ebrake and absf(f) > 8.0:
+			yaw_rate *= 1.4
+		rotate_y(-yaw_rate * dt)
+		if _on_boost(global_position) and boost_time < 1.0:
+			if boost_time <= 0.0 and is_player:
+				boosted.emit()
+			boost_time = 1.3
 	else:
-		f = move_toward(f, 0.0, COAST * dt)
-	if ebrake:
-		f = move_toward(f, 0.0, 9.0 * dt)
-	if not driver_active:
-		f = move_toward(f, 0.0, 12.0 * dt)
-	f = clampf(f, -REVERSE_MAX, MAX_SPEED)
+		rotate_y(-_steer * 1.2 * dt)
 
-	var grip := DRIFT_GRIP if ebrake else GRIP
-	l = lerpf(l, 0.0, 1.0 - exp(-grip * dt))
-
-	# Velocity stays in the old frame; turning the body creates slip that
-	# grip then cancels. Low grip (e-brake) == slide.
 	var nv := fwd * f + right * l
 	velocity.x = nv.x
 	velocity.z = nv.z
-	var speed_factor := clampf(f / 9.0, -1.0, 1.0)
-	var turn := TURN_RATE * (1.5 if ebrake else 1.0)
-	rotate_y(-steer * turn * speed_factor * dt)
 
-	if is_on_floor():
+	# Vertical
+	if _on_ramp:
+		global_position.y = rh[0]
+		velocity.y = 0.0
+		floor_snap_length = 0.0
+	elif was_on_ramp and global_position.y > 0.3:
+		velocity.y = maxf(f * _ramp_slope * 1.05, 2.0)
+		floor_snap_length = 0.0
+	elif is_on_floor():
 		velocity.y = -0.5
+		floor_snap_length = 0.4
 	else:
 		velocity.y -= GRAVITY * dt
+		floor_snap_length = 0.0
+
 	var pre := Vector2(velocity.x, velocity.z).length()
 	move_and_slide()
 	var post := Vector2(velocity.x, velocity.z).length()
-	if get_slide_collision_count() > 0 and pre - post > CRASH_LOSS and _crash_cooldown <= 0.0:
-		_crash_cooldown = 0.6
+	if get_slide_collision_count() > 0 and pre - post > 7.0 and _crash_cooldown <= 0.0:
+		var n := get_slide_collision(0).get_normal()
+		n.y = 0.0
+		if n.length() > 0.1:
+			velocity += n.normalized() * minf(pre - post, 10.0) * 0.4
+		_crash_cooldown = 0.5
 		crashed.emit(pre - post)
-	forward_speed = Vector3(velocity.x, 0, velocity.z).dot(-global_transform.basis.z)
 
-	_tail_mat.emission_energy_multiplier = 6.0 if (braking or ebrake) else 1.5
+	# Air time
+	var now_air := not is_on_floor() and not _on_ramp and global_position.y > 0.25
+	if now_air:
+		air_time += dt
+	elif airborne:
+		if air_time > 0.25:
+			landed.emit(air_time)
+			_squash = clampf(air_time * 0.25, 0.08, 0.25)
+		air_time = 0.0
+	airborne = now_air
+
+	var lat_acc := (l - _prev_l) / dt if dt > 0.0 else 0.0
+	var long_acc := (f - _prev_f) / dt if dt > 0.0 else 0.0
+	_prev_l = l
+	_prev_f = f
+	forward_speed = f
+	sliding = grounded and absf(l) > 2.5 and absf(f) > 4.0
+	_update_visuals(dt, f, lat_acc, long_acc, braking or ebrake)
+
+
+func _update_visuals(dt: float, f: float, lat_acc: float, long_acc: float, braking: bool) -> void:
+	var yaw_rate_vis := -_steer * clampf(f / 10.0, -1.0, 1.0)
+	var roll := clampf(yaw_rate_vis * absf(f) * 0.006, -0.12, 0.12)
+	var pitch := clampf(-long_acc * 0.006, -0.08, 0.08)
+	if airborne:
+		pitch = clampf(-velocity.y * 0.03, -0.35, 0.35)
+	_pivot.rotation.z = lerpf(_pivot.rotation.z, roll, 1.0 - exp(-8.0 * dt))
+	_pivot.rotation.x = lerpf(_pivot.rotation.x, pitch, 1.0 - exp(-6.0 * dt))
+	_squash = move_toward(_squash, 0.0, dt * 0.9)
+	_pivot.scale = Vector3(1.0 + _squash * 0.5, 1.0 - _squash, 1.0 + _squash * 0.3)
+	for w in _front_wheels:
+		w.rotation.y = -_steer * 0.5
+	_wheel_spin += f * dt / 0.55
+	for s in _all_wheels:
+		s.rotation.x = -_wheel_spin
+	_smoke.emitting = sliding or (boost_time > 0.0 and absf(f) > 5.0)
+	_flame.visible = boost_time > 0.0
+	if _flame.visible:
+		_flame.scale = Vector3.ONE * (0.8 + randf() * 0.4)
+	_tail_mat.emission_energy_multiplier = 2.5 if braking else 0.6
+	if sliding:
+		_skid_timer -= dt
+		if _skid_timer <= 0.0:
+			_skid_timer = 0.035
+			for x in [-1.0, 1.0]:
+				var p := to_global(Vector3(x, 0, 1.3))
+				p.y = (global_position.y if _on_ramp else 0.0) + 0.045
+				_skids.set_instance_transform(_skid_i, Transform3D(Basis(Vector3.UP, rotation.y), p))
+				_skid_i = (_skid_i + 1) % _skids.instance_count
