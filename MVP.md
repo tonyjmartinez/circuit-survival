@@ -10,7 +10,8 @@ Each mechanic gets a step in `tests/autopilot_test.gd` (or a new test there).
 
 ## Core loop (v0.3 "cute stunts")
 - [x] Cute neon-Tokyo night city: glowing track lines, towers with lit windows + neon signs, lanterns, car underglow + headlights
-- [x] Driving feel: grip-limited steering, smoothed input, drift on e-brake, body roll/squash, skid marks + smoke, off-road slowdown
+- [x] Driving feel: grip-limited steering, smoothed input, body roll/squash, skid marks + smoke, off-road slowdown
+- [x] Drift: controllable (slip capped, keeps most speed, ~2x tighter turns); hold it >0.5 s and release for a drift boost (smoke turns cyan, then pink for a bigger one)
 - [x] Races are obvious: big RACE arch, pink beacon + start box, compass arrow, HUD goal
 - [x] Rival cars: 3 named AI racers (rubber-banded), 3-2-1 countdown, 2 laps, POS/LAP HUD
 - [x] Planks by finishing place (8/5/3/2)

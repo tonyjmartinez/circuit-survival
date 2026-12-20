@@ -9,7 +9,7 @@ extends Node
 ## Prints one line per check and TEST PASS / TEST FAIL; exit code 0/1.
 ## Run: godot --headless --fixed-fps 60 res://tests/autopilot_test.tscn
 
-const TIMEOUT_FRAMES := 60 * 260
+const TIMEOUT_FRAMES := 60 * 320
 
 var main: Node3D
 var frames := 0
@@ -205,13 +205,38 @@ func _physics_process(_dt: float) -> void:
 			elif max_air > 0.8 and main.car.is_on_floor():
 				check("built bounce pad launches the car", main.bounces >= 1 and Game.bouncers.size() == 1,
 					"%d bounces, air %.2fs" % [main.bounces, max_air])
-				goto("stop")
+				goto("drift")
 			else:
 				drive_to(b.plate + Vector3(-40, 0, 0), 25.0)
 			if phase_frames > 60 * 15:
 				check("built bounce pad launches the car", false, "built %s bounces %d air %.2f" % [b.built, main.bounces, max_air])
 				finish()
 				return
+		"drift":
+			# Full-speed drift through a turn: must not spin out, keeps speed, boost on release.
+			var s0: int = w.start_idx + 40
+			if phase_frames == 1:
+				var t: Vector3 = w.tangent_at(s0)
+				place_car(w.point_at(s0) + Vector3(0, 0.05, 0), atan2(-t.x, -t.z))
+				main.car.velocity = t * 28.0
+			elif phase_frames < 80:
+				Game.touch_gas = true
+				Game.touch_ebrake = true
+				Game.touch_move = Vector2(0.8, 0)
+			elif phase_frames == 80:
+				var hv: Vector3 = main.car.velocity
+				hv.y = 0.0
+				var slip: float = rad_to_deg(hv.angle_to(-main.car.global_transform.basis.z))
+				Game.touch_ebrake = false
+				Game.touch_move = Vector2.ZERO
+				check("drift is controllable (no spin-out, keeps speed)", slip < 35.0 and hv.length() > 18.0,
+					"slip %.0f deg, speed %.1f m/s" % [slip, hv.length()])
+			elif phase_frames == 90:
+				check("releasing a held drift gives a drift boost", main.drift_boosts >= 1 and main.car.boost_time > 0.0,
+					"%d drift boosts" % main.drift_boosts)
+				idle()
+				place_car(Vector3(0, 0.05, -3), 0.0)  # back to the open yard for the walk checks
+				goto("stop")
 		"stop":
 			Game.touch_gas = false
 			Game.touch_move = Vector2(0, -1)

@@ -21,7 +21,7 @@ Progress saves automatically (`user://save_v3.json`, IndexedDB on web).
 | Steer / walk | A/D (WASD on foot) | Left thumb stick |
 | Gas | W | GAS button |
 | Brake / reverse | S | Stick down |
-| Drift (e-brake) | Space | DRIFT button |
+| Drift (hold through a turn, release for a boost) | Space | DRIFT button |
 | Hop out | E | HOP OUT button (when slow) |
 | Hop in | walk into the door ring | same |
 | Music on/off | M | – |

@@ -45,6 +45,7 @@ var air_awarded := 0
 var boosts_hit := 0
 var bounces := 0
 var turbos := 0
+var drift_boosts := 0
 
 var _t := 0.0
 var _toast_timer := 0.0
@@ -77,6 +78,7 @@ func _ready() -> void:
 	car.boosted.connect(_on_boost)
 	car.bounced.connect(_on_bounce)
 	car.turbo.connect(_on_turbo)
+	car.drift_boost.connect(_on_drift_boost)
 
 	for i in range(RIVALS.size()):
 		var r: CharacterBody3D = CarScript.new()
@@ -625,6 +627,13 @@ func _on_landed(t: float) -> void:
 		Game.add_planks(n)
 		toast("AIR %.1fs   +%d" % [t, n], 1.6)
 		Sfx.play("chime", -4.0)
+
+
+func _on_drift_boost(charge: float) -> void:
+	drift_boosts += 1
+	cam.fov += 4.0
+	toast("DRIFT BOOST!" if charge < 1.4 else "SUPER DRIFT BOOST!", 0.9)
+	Sfx.play("turbo", -2.0, 0.8 if charge < 1.4 else 1.15)
 
 
 func _on_turbo() -> void:

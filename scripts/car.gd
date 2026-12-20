@@ -10,6 +10,7 @@ signal landed(air_time: float)
 signal boosted
 signal bounced
 signal turbo  # player launched off a ramp: free boost
+signal drift_boost(charge: float)  # released a drift held >= 0.5 s
 
 const MAX_SPEED := 34.0
 const REVERSE_MAX := 10.0
@@ -19,7 +20,7 @@ const COAST := 2.5
 const WHEELBASE := 2.6
 const MAX_STEER := 0.55
 const GRIP := 32.0
-const DRIFT_GRIP := 7.0
+const DRIFT_GRIP := 12.0
 const GRAVITY := 24.0
 const AIR_GRAVITY := 17.0  # floatier jumps
 const STEER_RATE := 4.5
@@ -38,6 +39,8 @@ var sliding := false
 var airborne := false
 var air_time := 0.0
 var boost_time := 0.0
+var drift_charge := 0.0
+var _smoke_mat: StandardMaterial3D
 var offroad := false
 var world: Node  # for road_distance / AI path
 
@@ -180,7 +183,8 @@ func _build_fx() -> void:
 	puff.radial_segments = 8
 	puff.rings = 4
 	_smoke.mesh = puff
-	_smoke.material_override = Game.mat(Color(1, 1, 1, 0.75))
+	_smoke_mat = Game.mat(Color(1, 1, 1, 0.75))
+	_smoke.material_override = _smoke_mat
 	add_child(_smoke)
 
 	_flame = Game.cylinder(self, 0.0, 0.28, 1.0, Vector3(0, 0.45, 2.85), Game.glow(Color(1.0, 0.6, 0.2), 3.0, 0.9))
@@ -369,19 +373,34 @@ func _physics_process(dt: float) -> void:
 		if f > vmax:
 			f = move_toward(f, vmax, 12.0 * dt)
 		if ebrake:
-			f = move_toward(f, 0.0, 6.0 * dt)
+			f = move_toward(f, 0.0, 2.0 * dt)  # drifting keeps most of your speed
 		f = maxf(f, -REVERSE_MAX)
 		var grip := (DRIFT_GRIP if ebrake else GRIP) * (0.75 if offroad else 1.0)
 		var scrub := minf(absf(l), grip * dt)
+		var l0 := l
 		l = move_toward(l, 0.0, grip * dt)
-		if absf(l) > 3.0:
+		if ebrake:
+			l = clampf(l, -absf(f) * 0.45, absf(f) * 0.45)  # cap slip angle: no spin-outs
+			# Arcade drift: most sideways speed you shed is fed back into forward speed.
+			if f > 0.0:
+				f = minf(f + absf(l0 - l) * 0.75, maxf(f, vmax * 0.9))
+		elif absf(l) > 3.0:
 			f -= scrub * 0.15 * signf(f)
 		var v2 := maxf(f * f, 1.0)
-		var max_delta := MAX_STEER * 0.9 if ebrake else minf(MAX_STEER, atan(GRIP * 1.05 * WHEELBASE / v2))
+		var grip_delta := minf(MAX_STEER, atan(GRIP * 1.05 * WHEELBASE / v2))
+		# Drifting lets you turn about twice as tight as grip allows, not wildly more.
+		var max_delta := minf(MAX_STEER * 0.9, grip_delta * 1.9) if ebrake else grip_delta
 		var yaw_rate := f * tan(_steer * max_delta) / WHEELBASE
-		if ebrake and absf(f) > 8.0:
-			yaw_rate *= 1.4
 		rotate_y(-yaw_rate * dt)
+		if is_player:
+			if ebrake:
+				if absf(f) > 10.0 and absf(l) > 2.0:
+					drift_charge += dt
+			elif drift_charge > 0.0:
+				if drift_charge >= 0.5:
+					boost_time = maxf(boost_time, 0.5 + minf(drift_charge, 2.0) * 0.5)
+					drift_boost.emit(drift_charge)
+				drift_charge = 0.0
 		if is_player and _on_boost(global_position) and boost_time < 1.0:
 			if boost_time <= 0.0:
 				boosted.emit()
@@ -464,6 +483,13 @@ func _update_visuals(dt: float, f: float, lat_acc: float, long_acc: float, braki
 	for s in _all_wheels:
 		s.rotation.x = -_wheel_spin
 	_smoke.emitting = sliding or (boost_time > 0.0 and absf(f) > 5.0)
+	# Drift smoke shows the charge: white -> cyan (boost ready) -> pink (max).
+	var sc := Color(1, 1, 1, 0.75)
+	if drift_charge >= 1.4:
+		sc = Color(1.0, 0.4, 0.8, 0.85)
+	elif drift_charge >= 0.5:
+		sc = Color(0.4, 0.95, 1.0, 0.85)
+	_smoke_mat.albedo_color = sc
 	_flame.visible = boost_time > 0.0
 	if _flame.visible:
 		_flame.scale = Vector3.ONE * (0.8 + randf() * 0.4)
