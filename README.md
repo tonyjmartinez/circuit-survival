@@ -27,7 +27,11 @@ Requires Godot 4.3 + export templates (and the Android SDK for the APK):
 ```
 GODOT=/path/to/godot tools/build.sh all   # web -> dist/web, apk -> build/android
 ```
-Headless smoke test (drives the race, builds a fence):
+Full verification (parse, autopilot loop, web + Android export, browser smoke):
+```
+GODOT=/path/to/godot tools/verify.sh
+```
+Autopilot gameplay test alone (drives the race, builds a fence):
 ```
 godot --headless --fixed-fps 60 res://tests/autopilot_test.tscn
 ```
