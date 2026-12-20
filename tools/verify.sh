@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # One-shot verification: script parse, autopilot gameplay test, web + Android
-# export, and a headless-browser smoke of the web build. Prints a summary.
+# export, a headless-browser smoke of the web build, and staged native
+# screenshots in build/shots/. Prints a summary.
 # Usage: GODOT=/path/to/godot4.3 tools/verify.sh
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -27,12 +28,19 @@ autopilot() {
 web_export() { GODOT="$GODOT" timeout 300 tools/build.sh web && test -s dist/web/index.wasm.gz && test -s dist/web/index.pck; }
 android_export() { GODOT="$GODOT" timeout 600 tools/build.sh android && test -s build/android/circuit-survival.apk; }
 web_smoke() { timeout 180 node tools/web_smoke.js dist/web build/web_smoke.png; }
+screenshots() { # native GL render of staged scenes (catches shader errors); needs xvfb-run
+  command -v xvfb-run >/dev/null || { echo "xvfb-run missing, skipped"; return 0; }
+  timeout 180 xvfb-run -a -s "-screen 0 1280x720x24" "$GODOT" --rendering-driver opengl3 --resolution 1280x720 \
+    res://tests/screenshots.tscn -- "$PWD/build/shots" 2>&1 | tee "$LOG/shots.raw"
+  ! grep -qE "SCRIPT ERROR|SHADER ERROR" "$LOG/shots.raw" && test -s build/shots/street_run.png
+}
 
 step parse parse_check
 step autopilot autopilot
 step web_export web_export
 step android_export android_export
 step web_smoke web_smoke
+step screenshots screenshots
 
 echo "---- verify summary ----"
 for i in "${!NAMES[@]}"; do printf '%-15s %s\n' "${NAMES[$i]}" "${RESULTS[$i]}"; done

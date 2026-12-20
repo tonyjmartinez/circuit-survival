@@ -3,21 +3,21 @@ extends Node
 ## (keyboard + on-screen touch controls feed into the same getters).
 
 signal wood_changed(amount: int)
+signal cargo_changed(amount: int)
 signal interact_requested
 
 const SAVE_PATH := "user://save.json"
-const FENCE_COST := 2
+const FENCE_COST := 3
 const FENCE_COUNT := 8
 
-const CYAN := Color(0.0, 0.95, 1.0)
-const MAGENTA := Color(1.0, 0.1, 0.8)
-const PURPLE := Color(0.6, 0.2, 1.0)
-const YELLOW := Color(1.0, 0.75, 0.1)
-const PINK := Color(1.0, 0.3, 0.5)
-const GREEN := Color(0.3, 1.0, 0.4)
-const WOOD_COLOR := Color(1.0, 0.55, 0.15)
+const SODIUM := Color(1.0, 0.62, 0.28)
+const AMBER := Color(1.0, 0.7, 0.2)
+const WHITE := Color(0.95, 0.95, 0.92)
+const RED := Color(1.0, 0.12, 0.08)
+const WOOD_COLOR := Color(0.95, 0.68, 0.38)
 
-var wood := 0
+var wood := 0  # stash at base
+var cargo := 0  # planks in the truck bed
 var fences_built: Array = []
 var best_time := 0.0
 var races_won := 0
@@ -84,6 +84,11 @@ func add_wood(n: int) -> void:
 	save_game()
 
 
+func set_cargo(n: int) -> void:
+	cargo = maxi(n, 0)
+	cargo_changed.emit(cargo)
+
+
 func spend_wood(n: int) -> bool:
 	if wood < n:
 		return false
@@ -112,6 +117,7 @@ func save_game() -> void:
 		return
 	f.store_string(JSON.stringify({
 		"wood": wood,
+		"cargo": cargo,
 		"fences": fences_built,
 		"best_time": best_time,
 		"races": races_won,
@@ -130,6 +136,7 @@ func load_game() -> void:
 	if typeof(data) != TYPE_DICTIONARY:
 		return
 	wood = int(data.get("wood", 0))
+	cargo = int(data.get("cargo", 0))
 	best_time = float(data.get("best_time", 0.0))
 	races_won = int(data.get("races", 0))
 	var fb = data.get("fences", [])
@@ -139,6 +146,7 @@ func load_game() -> void:
 
 func reset_progress() -> void:
 	wood = 0
+	cargo = 0
 	best_time = 0.0
 	races_won = 0
 	fences_built.fill(false)
@@ -160,19 +168,23 @@ func neon(c: Color, energy := 3.0, alpha := 1.0) -> StandardMaterial3D:
 
 
 func dark(c := Color(0.05, 0.03, 0.09)) -> StandardMaterial3D:
+	return mat(c, 0.6, 0.2)
+
+
+func mat(c: Color, rough := 0.8, metal := 0.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = c
-	m.roughness = 0.35
-	m.metallic = 0.4
+	m.roughness = rough
+	m.metallic = metal
 	return m
 
 
-func box(parent: Node, size: Vector3, pos: Vector3, mat: Material) -> MeshInstance3D:
+func box(parent: Node, size: Vector3, pos: Vector3, material: Material) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	var bm := BoxMesh.new()
 	bm.size = size
 	mi.mesh = bm
-	mi.material_override = mat
+	mi.material_override = material
 	mi.position = pos
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(mi)
@@ -180,17 +192,17 @@ func box(parent: Node, size: Vector3, pos: Vector3, mat: Material) -> MeshInstan
 
 
 ## Adds the 12 glowing edges of a box (centered at pos, sitting on pos.y).
-func outline_box(parent: Node, size: Vector3, pos: Vector3, mat: Material, t := 0.12) -> void:
+func outline_box(parent: Node, size: Vector3, pos: Vector3, material: Material, t := 0.12) -> void:
 	var hx := size.x / 2.0
 	var hz := size.z / 2.0
 	for y in [0.0, size.y]:
-		box(parent, Vector3(size.x + t, t, t), pos + Vector3(0, y, -hz), mat)
-		box(parent, Vector3(size.x + t, t, t), pos + Vector3(0, y, hz), mat)
-		box(parent, Vector3(t, t, size.z + t), pos + Vector3(-hx, y, 0), mat)
-		box(parent, Vector3(t, t, size.z + t), pos + Vector3(hx, y, 0), mat)
+		box(parent, Vector3(size.x + t, t, t), pos + Vector3(0, y, -hz), material)
+		box(parent, Vector3(size.x + t, t, t), pos + Vector3(0, y, hz), material)
+		box(parent, Vector3(t, t, size.z + t), pos + Vector3(-hx, y, 0), material)
+		box(parent, Vector3(t, t, size.z + t), pos + Vector3(hx, y, 0), material)
 	for sx in [-hx, hx]:
 		for sz in [-hz, hz]:
-			box(parent, Vector3(t, size.y, t), pos + Vector3(sx, size.y / 2.0, sz), mat)
+			box(parent, Vector3(t, size.y, t), pos + Vector3(sx, size.y / 2.0, sz), material)
 
 
 func label3d(parent: Node, text: String, pos: Vector3, color: Color, font_size := 64) -> Label3D:
@@ -199,7 +211,7 @@ func label3d(parent: Node, text: String, pos: Vector3, color: Color, font_size :
 	l.position = pos
 	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	l.font_size = font_size
-	l.outline_size = 12
+	l.outline_size = 8
 	l.pixel_size = 0.01
 	l.modulate = color
 	l.outline_modulate = Color(0, 0, 0, 0.8)

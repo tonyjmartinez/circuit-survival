@@ -3,12 +3,14 @@
 A neon-night racing × base-building game in Godot 4.3. Race to earn materials,
 hop out of the car, and build up your base.
 
-## Core loop (v0.1)
-1. Spawn in your base with a car. Drive north through the **RACE** gate.
-2. Hit the 7 checkpoint rings and come back through the gate.
-3. Earn **wood** (Gold < 16s = 6, Silver < 21s = 5, Bronze = 4).
-4. Hop out, walk up to a ghost fence segment and **build** it (2 wood each, 8 segments).
-5. Complete the fence → base secured (garages are the next step).
+## Core loop (v0.2 "haul it home")
+1. Roll out of your scrapyard under the **STREET RUN** gantry: the run starts.
+2. Drive the 4-corner city loop. Lumber bundles lie on the road: drive through
+   them to toss them into the truck bed. Crash hard and planks spill out.
+3. Come back in the driveway and **stop on the UNLOAD pad** to finish. Medal
+   bonus planks are added, everything flies onto your stash, and you hop out.
+4. Walk up to a fence outline and stand there: it builds (3 planks each, 8 segments).
+5. Walk to the truck's driver door (amber ring) to hop back in.
 
 Progress saves automatically (`user://save.json`, IndexedDB on web).
 
@@ -19,7 +21,8 @@ Progress saves automatically (`user://save.json`, IndexedDB on web).
 | Gas | W | GAS button |
 | Brake / reverse | S | Stick down |
 | E-brake (drift) | Space | E-BRAKE button |
-| Exit / enter / build | E | Context button |
+| Hop out | E | EXIT button (when slow) |
+| Hop in / build | walk into door ring / stand at outline | same |
 | Reset progress | F9 | – |
 
 ## Building

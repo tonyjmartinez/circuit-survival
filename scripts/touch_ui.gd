@@ -1,7 +1,7 @@
 extends Control
 ## On-screen controls for phones/tablets (landscape).
 ## Left half: floating thumb stick. Right side: GAS + E-BRAKE (in car) and a
-## context ACTION button (EXIT / DRIVE / BUILD).
+## EXIT button when slow enough. On foot: stick only (auto enter / build).
 
 const JOY_RADIUS := 90.0
 const DEADZONE := 0.12
@@ -42,12 +42,10 @@ func _buttons() -> Dictionary:
 	var s := size
 	var b := {}
 	if mode == "car":
-		b["gas"] = [Vector2(s.x - 130, s.y - 135), 85.0, "GAS", Game.GREEN]
-		b["ebrake"] = [Vector2(s.x - 310, s.y - 85), 62.0, "E-BRAKE", Game.MAGENTA]
+		b["gas"] = [Vector2(s.x - 130, s.y - 135), 85.0, "GAS", Color(0.85, 0.85, 0.85)]
+		b["ebrake"] = [Vector2(s.x - 310, s.y - 85), 62.0, "E-BRAKE", Game.AMBER]
 		if action_label != "":
-			b["action"] = [Vector2(s.x - 110, s.y - 320), 52.0, action_label, Game.YELLOW]
-	elif action_label != "":
-		b["action"] = [Vector2(s.x - 150, s.y - 150), 80.0, action_label, Game.YELLOW]
+			b["action"] = [Vector2(s.x - 110, s.y - 320), 52.0, action_label, Color(0.85, 0.85, 0.85)]
 	return b
 
 
@@ -112,10 +110,10 @@ func _draw() -> void:
 	var knob := origin
 	if _joy_index >= 0:
 		knob = origin + (_joy_pos - origin).limit_length(JOY_RADIUS)
-	draw_circle(origin, JOY_RADIUS, Color(Game.CYAN, 0.08))
-	draw_arc(origin, JOY_RADIUS, 0, TAU, 48, Color(Game.CYAN, 0.6), 3.0, true)
-	draw_circle(knob, 38, Color(Game.CYAN, 0.35 if _joy_index >= 0 else 0.2))
-	draw_arc(knob, 38, 0, TAU, 32, Game.CYAN, 3.0, true)
+	draw_circle(origin, JOY_RADIUS, Color(Color(0.85, 0.85, 0.85), 0.08))
+	draw_arc(origin, JOY_RADIUS, 0, TAU, 48, Color(Color(0.85, 0.85, 0.85), 0.6), 3.0, true)
+	draw_circle(knob, 38, Color(Color(0.85, 0.85, 0.85), 0.35 if _joy_index >= 0 else 0.2))
+	draw_arc(knob, 38, 0, TAU, 32, Color(0.85, 0.85, 0.85), 3.0, true)
 
 	var held := _btn_touches.values()
 	var b := _buttons()
@@ -124,8 +122,8 @@ func _draw() -> void:
 		var r: float = b[key][1]
 		var col: Color = b[key][3]
 		var down: bool = key in held
-		draw_circle(c, r, Color(col, 0.45 if down else 0.14))
-		draw_arc(c, r, 0, TAU, 48, col, 4.0, true)
-		var fs := 22 if r > 60 else 18
+		draw_circle(c, r, Color(0, 0, 0, 0.35) if not down else Color(col, 0.35))
+		draw_arc(c, r, 0, TAU, 48, Color(col, 0.8), 3.0, true)
+		var fs := 16 if r > 60 else 13
 		draw_string(font, c + Vector2(-r, fs * 0.35), b[key][2],
 			HORIZONTAL_ALIGNMENT_CENTER, r * 2.0, fs, Color.WHITE)
