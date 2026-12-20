@@ -3,6 +3,7 @@ extends Node
 ##   drive into the RACE start box -> countdown -> 2 laps vs 3 AI rivals
 ##   -> planks by place -> stop on build plates (boost pad + ramp get built)
 ##   -> full-throttle run over the boost and off the ramp (boost + air time)
+##   -> build a bounce pad and drive across it (boing)
 ##   -> hop out, walk away, walk back into the driver door (auto hop-in).
 ## Prints one line per check and TEST PASS / TEST FAIL; exit code 0/1.
 ## Run: godot --headless --fixed-fps 60 res://tests/autopilot_test.tscn
@@ -24,6 +25,10 @@ func _ready() -> void:
 	Game.reset_progress()
 	main = load("res://main.tscn").instantiate()
 	add_child(main)
+	if not ("car" in main):
+		check("main scene loads", false, "main.gd failed to load")
+		finish()
+		return
 	main.car.landed.connect(func(t: float) -> void: max_air = maxf(max_air, t))
 
 
@@ -157,9 +162,31 @@ func _physics_process(_dt: float) -> void:
 			if max_air > 0.7 and main.car.is_on_floor():
 				check("boost pad fires", main.boosts_hit >= 1, "%d boosts" % main.boosts_hit)
 				check("ramp launches the car (air time pays planks)", main.air_awarded > 0, "air %.2fs, +%d" % [max_air, main.air_awarded])
-				goto("stop")
+				goto("bounce")
 			elif phase_frames > 60 * 12:
 				check("ramp launches the car", false, "max air %.2f boosts %d pos %s" % [max_air, main.boosts_hit, main.car.global_position])
+				finish()
+				return
+		"bounce":
+			var b: Dictionary = main.spot("bounce_park")
+			if phase_frames == 1:
+				place_car(b.plate + Vector3(12, 0.05, 0), PI / 2)
+			elif not b.built:
+				drive_to(b.plate, 12.0, true)
+			elif phase_frames > 1 and main.bounces == 0:
+				if waypoints.is_empty():
+					waypoints = ["run"]
+					max_air = 0.0
+					place_car(b.plate + Vector3(20, 0.05, 0), PI / 2)
+				drive_to(b.plate + Vector3(-40, 0, 0), 25.0)
+			elif max_air > 0.8 and main.car.is_on_floor():
+				check("built bounce pad launches the car", main.bounces >= 1 and Game.bouncers.size() == 1,
+					"%d bounces, air %.2fs" % [main.bounces, max_air])
+				goto("stop")
+			else:
+				drive_to(b.plate + Vector3(-40, 0, 0), 25.0)
+			if phase_frames > 60 * 15:
+				check("built bounce pad launches the car", false, "built %s bounces %d air %.2f" % [b.built, main.bounces, max_air])
 				finish()
 				return
 		"stop":

@@ -28,6 +28,7 @@ var races_run := 0
 # boost: {pos: Vector3, dir: Vector3, length, width}
 var ramps: Array = []
 var boosts: Array = []
+var bouncers: Array = []  # same shape as boosts
 
 # Written by the touch UI.
 var touch_move := Vector2.ZERO  # x = right, y = forward

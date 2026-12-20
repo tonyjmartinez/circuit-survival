@@ -16,6 +16,7 @@ func _ready() -> void:
 	Game.races_run = 1
 	Game.built["boost_park"] = true
 	Game.built["ramp_small"] = true
+	Game.built["bounce_park"] = true
 	main = load("res://main.tscn").instantiate()
 	add_child(main)
 

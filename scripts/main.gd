@@ -43,6 +43,7 @@ var _park_timer := -1.0
 var spots: Array = []       # see _add_spot
 var air_awarded := 0
 var boosts_hit := 0
+var bounces := 0
 
 var _t := 0.0
 var _toast_timer := 0.0
@@ -73,6 +74,7 @@ func _ready() -> void:
 	car.crashed.connect(_on_crash)
 	car.landed.connect(_on_landed)
 	car.boosted.connect(_on_boost)
+	car.bounced.connect(_on_bounce)
 
 	for i in range(RIVALS.size()):
 		var r: CharacterBody3D = CarScript.new()
@@ -111,6 +113,7 @@ func _ready() -> void:
 	_build_hud()
 	Game.ramps.clear()
 	Game.boosts.clear()
+	Game.bouncers.clear()
 	_define_spots()
 	Game.planks_changed.connect(func(_p): _refresh_hud())
 	Game.interact_requested.connect(_handle_interact)
@@ -239,6 +242,7 @@ func _build_beacon() -> void:
 func _define_spots() -> void:
 	var west := Vector3(-1, 0, 0)
 	_add_spot("boost_park", "boost", Vector3(-30, 0, 5), west, 5.0, 0.0, 5.0, 2)
+	_add_spot("bounce_park", "bounce", Vector3(-40, 0, -10), west, 5.0, 0.0, 5.0, 4)
 	_add_spot("ramp_small", "ramp", Vector3(-45, 0, 5), west, 8.0, 2.0, 6.0, 3)
 	_add_spot("ramp_big", "ramp", Vector3(-82, 0, 5), west, 12.0, 4.0, 7.0, 6)
 	_add_spot("boost_track", "boost", Vector3(22, 0, -38.6), Vector3(1, 0, 0), 5.0, 0.0, 9.0, 4)
@@ -315,6 +319,14 @@ func _make_piece(s: Dictionary, ghost: bool) -> Node3D:
 		root.add_child(mi2)
 		if ghost:
 			mi2.material_override = Game.flat(Color(0.4, 0.65, 1.0, 0.2))
+		elif s.kind == "bounce":
+			mi2.visible = false
+			var r: float = minf(s.width, s.length) * 0.5
+			Game.cylinder(root, r, r + 0.2, 0.5, Vector3(0, 0.25, 0), Game.mat(Game.PINK, 0.5), true, 24)
+			Game.cylinder(root, r * 0.75, r * 0.75, 0.52, Vector3(0, 0.27, 0), Game.mat(Color(1, 0.75, 0.85), 0.5), false, 24)
+			for k in range(6):
+				var a := k * TAU / 6.0
+				Game.sphere(root, 0.22, Vector3(cos(a) * r * 0.88, 0.5, sin(a) * r * 0.88), Game.mat(Color(1, 1, 1)))
 		else:
 			var sh := Shader.new()
 			sh.code = """
@@ -338,7 +350,7 @@ func _refresh_spot_label(s: Dictionary) -> void:
 	if s.built:
 		l.visible = false
 		return
-	var what := "RAMP" if s.kind == "ramp" else "BOOST"
+	var what: String = {"ramp": "RAMP", "boost": "BOOST", "bounce": "BOUNCE PAD"}[s.kind]
 	if s.id == "ramp_big":
 		what = "BIG RAMP"
 	elif s.id == "jump_track":
@@ -356,6 +368,8 @@ func _complete_spot(s: Dictionary, animate: bool) -> void:
 	s["node"] = piece
 	if s.kind == "ramp":
 		Game.ramps.append({"pos": s.pos, "dir": s.dir, "length": s.length, "height": s.height, "width": s.width})
+	elif s.kind == "bounce":
+		Game.bouncers.append({"pos": s.pos, "dir": s.dir, "length": s.length, "width": s.width})
 	else:
 		Game.boosts.append({"pos": s.pos, "dir": s.dir, "length": s.length, "width": s.width})
 	_refresh_spot_label(s)
@@ -380,7 +394,7 @@ func try_build(s: Dictionary) -> bool:
 			_fly(from, s.pos + Vector3(randf_range(-1, 1), 0.5, randf_range(-1, 1)), 0.45, 4.0))
 	get_tree().create_timer(0.5).timeout.connect(func() -> void:
 		_complete_spot(s, true)
-		toast("%s built!" % ("Ramp" if s.kind == "ramp" else "Boost pad"), 2.0))
+		toast("%s built!" % {"ramp": "Ramp", "boost": "Boost pad", "bounce": "Bounce pad"}[s.kind], 2.0))
 	return true
 
 
@@ -576,6 +590,11 @@ func _on_landed(t: float) -> void:
 		air_awarded += n
 		Game.add_planks(n)
 		toast("AIR %.1fs   +%d" % [t, n], 1.6)
+
+
+func _on_bounce() -> void:
+	bounces += 1
+	toast("BOING!", 0.8)
 
 
 func _on_boost() -> void:

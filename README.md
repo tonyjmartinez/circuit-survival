@@ -9,7 +9,7 @@ planks, build ramps and boost pads, then launch off what you built.
 2. 3-2-1-GO: two laps against Rosie, Skye and Minty. Planks by place: 8/5/3/2.
 3. Head west of home to the **STUNT PARK**. Blue blueprints show what you can
    build; stop on the blue plate in front of one to build it (cost shown above).
-4. Hit boost pads and ramps: air time over 0.7 s pays bonus planks. Two pieces
+4. Hit boost pads, the bounce pad and ramps: air time over 0.7 s pays bonus planks. Two pieces
    go on the race track itself (start-straight boost, back-straight jump).
 5. E / HOP OUT to walk around; walk into the yellow ring by the driver door to hop in.
 

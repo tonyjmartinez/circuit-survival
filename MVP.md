@@ -19,7 +19,8 @@ Each mechanic gets a step in `tests/autopilot_test.gd` (or a new test there).
 - [x] Track pieces too: a boost on the start straight and a jump on the back straight (rivals use them)
 - [x] Hop out (E / HOP OUT), walk back into the yellow door ring to hop in
 - [x] Progress saves (planks, builds, wins, best time)
-- [ ] More build pieces: loop-de-loop, half pipe, bouncy pad, garage with paint jobs
+- [x] Bounce pad build piece (stunt park): drive across at speed for a ~1 s pop of air
+- [ ] More build pieces: loop-de-loop, half pipe, garage with paint jobs
 - [ ] Upgrades bought with planks (speed / grip / boost) so racing gets easier as the park grows
 - [ ] A second race (reverse direction or a dirt track) unlocked by builds
 - [ ] Stunt challenges (land a 2 s jump, chain boost→ramp→ramp) for extra planks

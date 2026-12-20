@@ -8,6 +8,7 @@ extends CharacterBody3D
 signal crashed(impact: float)
 signal landed(air_time: float)
 signal boosted
+signal bounced
 
 const MAX_SPEED := 34.0
 const REVERSE_MAX := 10.0
@@ -22,6 +23,7 @@ const GRAVITY := 24.0
 const STEER_RATE := 4.5
 const STEER_RETURN := 7.0
 const OFFROAD_FACTOR := 0.7
+const BOUNCE_V := 13.0
 
 @export var body_color := Game.ORANGE
 
@@ -226,7 +228,11 @@ func _ramp_height(p: Vector3) -> Array:
 
 
 func _on_boost(p: Vector3) -> bool:
-	for b in Game.boosts:
+	return _on_pad(Game.boosts, p)
+
+
+func _on_pad(pads: Array, p: Vector3) -> bool:
+	for b in pads:
 		var d: Vector3 = p - b.pos
 		var along: float = d.x * b.dir.x + d.z * b.dir.z
 		var lateral: float = d.x * b.dir.z - d.z * b.dir.x
@@ -343,6 +349,12 @@ func _physics_process(dt: float) -> void:
 	elif was_on_ramp and global_position.y > 0.3:
 		velocity.y = maxf(f * _ramp_slope * 1.05, 2.0)
 		floor_snap_length = 0.0
+	elif is_on_floor() and absf(f) > 6.0 and _on_pad(Game.bouncers, global_position):
+		velocity.y = BOUNCE_V  # boing (needs speed, so you can't farm it parked)
+		floor_snap_length = 0.0
+		_squash = 0.25
+		if is_player:
+			bounced.emit()
 	elif is_on_floor():
 		velocity.y = -0.5
 		floor_snap_length = 0.4

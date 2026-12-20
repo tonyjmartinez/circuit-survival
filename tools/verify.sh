@@ -19,6 +19,8 @@ step() { # name, command...
 
 parse_check() {
   timeout 180 "$GODOT" --headless --editor --quit 2>&1 | grep -v "$FILTER" > "$LOG/parse.raw"
+  # The import pass can miss parse errors; actually load the main scene too.
+  timeout 120 "$GODOT" --headless --quit-after 30 res://main.tscn 2>&1 | grep -v "$FILTER" >> "$LOG/parse.raw"
   ! grep -E "SCRIPT ERROR|Parse Error|Compile Error|Failed to load script" "$LOG/parse.raw"
 }
 autopilot() {
