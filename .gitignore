@@ -1,0 +1,6 @@
+.godot/
+build/
+*.keystore
+*.import
+!icon.svg.import
+export_credentials.cfg
