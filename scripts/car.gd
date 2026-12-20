@@ -40,6 +40,12 @@ var airborne := false
 var air_time := 0.0
 var boost_time := 0.0
 var drift_charge := 0.0
+# Stats (garage upgrades raise these for the player; see apply_upgrades)
+var top_speed := MAX_SPEED
+var accel := ACCEL
+var grip_mult := 1.0
+var nitro := 1.0
+var _boost_cap := 1.4
 var _smoke_mat: StandardMaterial3D
 var offroad := false
 var world: Node  # for road_distance / AI path
@@ -154,6 +160,16 @@ func _build_visuals() -> void:
 			_all_wheels.append(spin)
 			if z < 0.0:
 				_front_wheels.append(steer_pivot)
+
+
+## Garage levels (0-3 each) -> stats. Engine: top speed + acceleration,
+## tyres: grip (corners and drift), nitro: longer, stronger boosts.
+func apply_upgrades(engine: int, tyres: int, nitro_lvl: int) -> void:
+	top_speed = MAX_SPEED * (1.0 + 0.06 * engine)
+	accel = ACCEL * (1.0 + 0.12 * engine)
+	grip_mult = 1.0 + 0.1 * tyres
+	nitro = 1.0 + 0.3 * nitro_lvl
+	_boost_cap = 1.4 + 0.06 * nitro_lvl
 
 
 func _build_fx() -> void:
@@ -357,17 +373,17 @@ func _physics_process(dt: float) -> void:
 
 	if world != null:
 		offroad = world.road_distance(global_position) > 8.6
-	var vmax := MAX_SPEED * (OFFROAD_FACTOR if offroad else 1.0)
+	var vmax := top_speed * (OFFROAD_FACTOR if offroad else 1.0)
 	if boost_time > 0.0:
 		boost_time -= dt
-		vmax = MAX_SPEED * 1.4
+		vmax = top_speed * _boost_cap
 
 	if grounded:
 		if gas and not braking:
-			var push := ACCEL * (1.0 - pow(clampf(f / vmax, 0.0, 1.0), 2.0))
+			var push := accel * (1.0 - pow(clampf(f / vmax, 0.0, 1.0), 2.0))
 			f += push * dt * (1.8 if boost_time > 0.0 else 1.0)
 		elif braking:
-			f -= (BRAKE if f > 0.5 else ACCEL * 0.6) * dt
+			f -= (BRAKE if f > 0.5 else accel * 0.6) * dt
 		else:
 			f = move_toward(f, 0.0, COAST * dt)
 		if f > vmax:
@@ -375,7 +391,7 @@ func _physics_process(dt: float) -> void:
 		if ebrake:
 			f = move_toward(f, 0.0, 2.0 * dt)  # drifting keeps most of your speed
 		f = maxf(f, -REVERSE_MAX)
-		var grip := (DRIFT_GRIP if ebrake else GRIP) * (0.75 if offroad else 1.0)
+		var grip := (DRIFT_GRIP if ebrake else GRIP) * grip_mult * (0.75 if offroad else 1.0)
 		var scrub := minf(absf(l), grip * dt)
 		var l0 := l
 		l = move_toward(l, 0.0, grip * dt)
@@ -387,7 +403,7 @@ func _physics_process(dt: float) -> void:
 		elif absf(l) > 3.0:
 			f -= scrub * 0.15 * signf(f)
 		var v2 := maxf(f * f, 1.0)
-		var grip_delta := minf(MAX_STEER, atan(GRIP * 1.05 * WHEELBASE / v2))
+		var grip_delta := minf(MAX_STEER, atan(GRIP * grip_mult * 1.05 * WHEELBASE / v2))
 		# Drifting lets you turn about twice as tight as grip allows, not wildly more.
 		var max_delta := minf(MAX_STEER * 0.9, grip_delta * 1.9) if ebrake else grip_delta
 		var yaw_rate := f * tan(_steer * max_delta) / WHEELBASE
@@ -398,13 +414,13 @@ func _physics_process(dt: float) -> void:
 					drift_charge += dt
 			elif drift_charge > 0.0:
 				if drift_charge >= 0.5:
-					boost_time = maxf(boost_time, 0.5 + minf(drift_charge, 2.0) * 0.5)
+					boost_time = maxf(boost_time, (0.5 + minf(drift_charge, 2.0) * 0.5) * nitro)
 					drift_boost.emit(drift_charge)
 				drift_charge = 0.0
 		if is_player and _on_boost(global_position) and boost_time < 1.0:
 			if boost_time <= 0.0:
 				boosted.emit()
-			boost_time = 1.3
+			boost_time = 1.3 * nitro
 	else:
 		rotate_y(-_steer * 1.2 * dt)
 
@@ -421,7 +437,7 @@ func _physics_process(dt: float) -> void:
 		velocity.y = maxf(f * _ramp_slope * 1.25 + 1.5, 3.0)
 		floor_snap_length = 0.0
 		if is_player and f > 8.0:
-			boost_time = maxf(boost_time, 1.4)  # only you get a turbo off your ramps
+			boost_time = maxf(boost_time, 1.4 * nitro)  # only you get a turbo off your ramps
 			turbo.emit()
 	elif is_on_floor() and absf(f) > 6.0 and _on_pad(Game.bouncers, global_position):
 		velocity.y = BOUNCE_V  # boing (needs speed, so you can't farm it parked)

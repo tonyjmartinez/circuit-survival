@@ -41,6 +41,7 @@ var last_place := 0
 var _park_timer := -1.0
 
 var spots: Array = []       # see _add_spot
+var garage: Array = []      # upgrade plates: {kind, pos, label, hold, armed}
 var air_awarded := 0
 var boosts_hit := 0
 var bounces := 0
@@ -121,6 +122,7 @@ func _ready() -> void:
 	Game.boosts.clear()
 	Game.bouncers.clear()
 	_define_spots()
+	_build_garage()
 	Game.planks_changed.connect(func(_p): _refresh_hud())
 	Game.interact_requested.connect(_handle_interact)
 	_refresh_hud()
@@ -429,6 +431,106 @@ func try_build(s: Dictionary) -> bool:
 	return true
 
 
+# --- Garage upgrades (yard plates in front of the house) -----------------------
+
+const GARAGE_INFO := {
+	"engine": ["ENGINE", Color(1.0, 0.55, 0.2), Vector3(-9, 0, 3)],
+	"tyres": ["TYRES", Color(0.3, 0.95, 1.0), Vector3(-3, 0, 3)],
+	"nitro": ["NITRO", Color(1.0, 0.35, 0.75), Vector3(3, 0, 3)],
+}
+
+
+func _upgrade_total() -> int:
+	return Game.upgrades.engine + Game.upgrades.tyres + Game.upgrades.nitro
+
+
+func _cheapest_upgrade() -> int:
+	var best := 0
+	for k in Game.UPGRADES:
+		var lvl: int = Game.upgrades[k]
+		if lvl < Game.UPGRADE_COSTS.size():
+			var c: int = Game.UPGRADE_COSTS[lvl]
+			best = c if best == 0 else mini(best, c)
+	return best
+
+
+func _build_garage() -> void:
+	var sign := Game.label3d(self, "GARAGE", Vector3(-2.5, 5.6, 8.9), Color(1.0, 0.4, 0.75), 120)
+	sign.billboard = BaseMaterial3D.BILLBOARD_DISABLED
+	sign.rotation_degrees = Vector3(0, 180, 0)
+	for k in Game.UPGRADES:
+		var info: Array = GARAGE_INFO[k]
+		var plate := Node3D.new()
+		plate.position = info[2]
+		add_child(plate)
+		var ring := Game.cylinder(plate, 2.4, 2.4, 0.04, Vector3(0, 0.08, 0), Game.glow(info[1], 1.2, 0.55), false, 32)
+		ring.name = "Ring"
+		var g := {"kind": k, "pos": info[2], "node": plate, "hold": 0.0, "armed": true,
+			"label": Game.label3d(self, "", info[2] + Vector3(0, 2.6, 0), info[1].lightened(0.3), 44)}
+		garage.append(g)
+		_refresh_garage_label(g)
+	_apply_upgrades()
+
+
+func _refresh_garage_label(g: Dictionary) -> void:
+	var lvl: int = Game.upgrades[g.kind]
+	var l: Label3D = g.label
+	if lvl >= Game.UPGRADE_COSTS.size():
+		l.text = "%s MAX" % GARAGE_INFO[g.kind][0]
+	else:
+		l.text = "%s %d/3\n%d planks" % [GARAGE_INFO[g.kind][0], lvl, Game.UPGRADE_COSTS[lvl]]
+	l.modulate.a = 1.0 if lvl >= Game.UPGRADE_COSTS.size() or Game.planks >= Game.UPGRADE_COSTS[lvl] else 0.6
+
+
+func _apply_upgrades() -> void:
+	car.apply_upgrades(Game.upgrades.engine, Game.upgrades.tyres, Game.upgrades.nitro)
+
+
+func try_upgrade(kind: String) -> bool:
+	var lvl: int = Game.upgrades[kind]
+	if lvl >= Game.UPGRADE_COSTS.size() or not Game.spend_planks(Game.UPGRADE_COSTS[lvl]):
+		return false
+	Game.upgrades[kind] = lvl + 1
+	Game.save_game()
+	_apply_upgrades()
+	var g: Dictionary = {}
+	for x in garage:
+		if x.kind == kind:
+			g = x
+	_fly(car.global_position + Vector3.UP * 1.5, g.pos + Vector3.UP, 0.4, 3.0)
+	_confetti(g.pos + Vector3(0, 1.5, 0))
+	Sfx.play("pop")
+	toast("%s upgraded to level %d!" % [GARAGE_INFO[kind][0], lvl + 1], 2.0)
+	_refresh_hud()
+	return true
+
+
+func _update_garage(dt: float) -> void:
+	for g in garage:
+		g.node.get_node("Ring").scale = Vector3.ONE * (1.0 + 0.04 * sin(_t * 3.0))
+		var p: Vector3 = car.global_position if driving else player.global_position
+		var on: bool = not busy and race_state == "free" and _flat_dist(p, g.pos) < 2.4 \
+			and (not driving or absf(car.forward_speed) < 3.0)
+		if not on:
+			g.hold = 0.0
+			g.armed = true
+			continue
+		if not g.armed:
+			continue
+		var lvl: int = Game.upgrades[g.kind]
+		if lvl >= Game.UPGRADE_COSTS.size():
+			continue
+		if Game.planks < Game.UPGRADE_COSTS[lvl]:
+			g.armed = false
+			toast("Need %d more planks - go race!" % (Game.UPGRADE_COSTS[lvl] - Game.planks), 2.0)
+			Sfx.play("nope")
+			continue
+		g.hold += dt
+		if g.hold >= BUILD_HOLD:
+			g.armed = false  # one level per visit: drive off and back for the next
+			try_upgrade(g.kind)
+
+
 func _update_spots(dt: float) -> void:
 	for s in spots:
 		if s.built:
@@ -571,7 +673,7 @@ func _update_progress() -> void:
 	for k in range(1, racers.size()):
 		var rc2: Dictionary = racers[k]
 		var gap: float = (me.prog - rc2.prog) * 2.0  # metres, + = player ahead
-		rc2.car.ai_skill = RIVALS[k - 1][2] * (1.0 + clampf(gap / 220.0, -0.12, 0.12))
+		rc2.car.ai_skill = RIVALS[k - 1][2] * (1.0 + 0.022 * _upgrade_total()) * (1.0 + clampf(gap / 220.0, -0.12, 0.12))
 
 
 func place_of(rc: Dictionary) -> int:
@@ -763,7 +865,12 @@ func _refresh_hud() -> void:
 		goal = "Race for planks - next build %d" % cheapest
 	else:
 		goal = "Everything built - go get air!"
-	goal += "\nBuilt %d/%d" % [built, spots.size()]
+	var next_up := _cheapest_upgrade()
+	if Game.races_run > 0 and next_up > 0 and next_up <= Game.planks and cheapest > Game.planks:
+		goal = "Upgrade your car at the GARAGE"
+	goal += "\nBuilt %d/%d   Car lvl %d/9" % [built, spots.size(), _upgrade_total()]
+	for g in garage:
+		_refresh_garage_label(g)
 	if Game.races_won > 0:
 		goal += "   Wins %d" % Game.races_won
 	goal_label.text = goal
@@ -813,6 +920,7 @@ func _physics_process(dt: float) -> void:
 		if _park_timer <= 0.0 and race_state == "free":
 			_park_rivals()
 	_update_spots(dt)
+	_update_garage(dt)
 
 	if not driving and not busy:
 		player.cam_yaw = cam.yaw

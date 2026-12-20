@@ -235,7 +235,25 @@ func _physics_process(_dt: float) -> void:
 				check("releasing a held drift gives a drift boost", main.drift_boosts >= 1 and main.car.boost_time > 0.0,
 					"%d drift boosts" % main.drift_boosts)
 				idle()
-				place_car(Vector3(0, 0.05, -3), 0.0)  # back to the open yard for the walk checks
+				place_car(Vector3(0, 0.05, -3), 0.0)  # back to the open yard
+				goto("garage")
+		"garage":
+			# Drive onto the ENGINE plate: buys one level and the car gets faster.
+			var before: float = main.car.top_speed
+			if phase_frames == 1:
+				Game.add_planks(Game.UPGRADE_COSTS[0])
+				planks_before = Game.planks
+				waypoints = [Vector3(-9, 0, -3), main.GARAGE_INFO.engine[2]]
+			if Game.upgrades.engine == 0:
+				follow_waypoints(8.0)
+			else:
+				idle()
+				check("garage plate upgrades the car", Game.planks == planks_before - Game.UPGRADE_COSTS[0]
+					and main.car.top_speed > main.car.MAX_SPEED and main.car.accel > main.car.ACCEL,
+					"engine lvl 1, top speed %.1f -> %.1f" % [main.car.MAX_SPEED, main.car.top_speed])
+				goto("stop")
+			if phase_frames > 60 * 15:
+				check("garage plate upgrades the car", false, "pos %s" % main.car.global_position)
 				goto("stop")
 		"stop":
 			Game.touch_gas = false

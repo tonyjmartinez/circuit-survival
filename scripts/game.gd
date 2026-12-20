@@ -22,6 +22,9 @@ var built := {}  # spot id -> true
 var best_time := 0.0
 var races_won := 0
 var races_run := 0
+const UPGRADES := ["engine", "tyres", "nitro"]
+const UPGRADE_COSTS := [6, 10, 15]  # per level
+var upgrades := {"engine": 0, "tyres": 0, "nitro": 0}
 
 # Ramps and boost pads in the world (car.gd reads these).
 # ramp: {pos: Vector3, dir: Vector3 (up-slope, unit), length, height, width}
@@ -114,7 +117,7 @@ func save_game() -> void:
 		return
 	f.store_string(JSON.stringify({
 		"planks": planks, "built": built.keys(), "best_time": best_time,
-		"races_won": races_won, "races_run": races_run,
+		"races_won": races_won, "races_run": races_run, "upgrades": upgrades,
 	}))
 	f.close()
 
@@ -133,6 +136,9 @@ func load_game() -> void:
 	best_time = float(data.get("best_time", 0.0))
 	races_won = int(data.get("races_won", 0))
 	races_run = int(data.get("races_run", 0))
+	var up = data.get("upgrades", {})
+	for k in UPGRADES:
+		upgrades[k] = int(up.get(k, 0)) if typeof(up) == TYPE_DICTIONARY else 0
 	built.clear()
 	for id in data.get("built", []):
 		built[str(id)] = true
@@ -144,6 +150,8 @@ func reset_progress() -> void:
 	races_won = 0
 	races_run = 0
 	built.clear()
+	for k in UPGRADES:
+		upgrades[k] = 0
 	save_game()
 
 

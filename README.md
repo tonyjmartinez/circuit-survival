@@ -11,7 +11,9 @@ planks, build ramps and boost pads, then launch off what you built.
    build; stop on the blue plate in front of one to build it (cost shown above).
 4. Hit boost pads, the bounce pad and ramps: air time over 0.7 s pays bonus planks. Four pieces
    go on the race track itself (2 boosts, 2 jumps); only you get a turbo off them.
-5. E / HOP OUT to walk around; walk into the yellow ring by the driver door to hop in.
+5. Upgrade the car at the **GARAGE**: stop on the ENGINE, TYRES or NITRO plate in front of
+   your house (6/10/15 planks per level, 3 levels each; drive off and back for the next level).
+6. E / HOP OUT to walk around; walk into the yellow ring by the driver door to hop in.
 
 Progress saves automatically (`user://save_v3.json`, IndexedDB on web).
 

@@ -24,7 +24,7 @@ Each mechanic gets a step in `tests/autopilot_test.gd` (or a new test there).
 - [x] Progress saves (planks, builds, wins, best time)
 - [x] Bounce pad build piece (stunt park): drive across at speed for a ~1 s pop of air
 - [ ] More build pieces: loop-de-loop, half pipe, garage with paint jobs
-- [ ] Upgrades bought with planks (speed / grip / boost) so racing gets easier as the park grows
+- [x] Garage upgrades bought with planks: ENGINE (top speed + accel), TYRES (grip), NITRO (longer, stronger boosts); 3 levels each, 6/10/15 planks; rivals scale up a little with your car level
 - [ ] A second race (reverse direction or a dirt track) unlocked by builds
 - [ ] Stunt challenges (land a 2 s jump, chain boost→ramp→ramp) for extra planks
 

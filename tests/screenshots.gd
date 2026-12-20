@@ -54,5 +54,10 @@ func _physics_process(_dt: float) -> void:
 			main.cam.snap()
 		280:
 			shot("on_foot")
+			main.player.global_position = Vector3(-3, 0.1, -6)
+			main.cam.yaw = PI
+			main.cam.snap()
+		310:
+			shot("garage")
 			Game.reset_progress()
 			get_tree().quit()
