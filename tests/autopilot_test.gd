@@ -227,6 +227,12 @@ func _physics_process(_dt: float) -> void:
 				waypoints.pop_front()
 			if main.driving and not main.busy:
 				check("walking into the driver door hops back in", true)
+				var peak := 0.0
+				for k in range(0, Sfx._music_buf.size(), 7):
+					peak = maxf(peak, absf(Sfx._music_buf[k]))
+				check("sound: effects built, music loop rendered, gameplay plays sounds",
+					Sfx.streams.size() >= 12 and Sfx.music.stream != null and peak > 0.2 and peak < 1.0 and Sfx.played > 10,
+					"%d sfx, music peak %.2f, %d played" % [Sfx.streams.size(), peak, Sfx.played])
 				idle()
 				finish()
 				return

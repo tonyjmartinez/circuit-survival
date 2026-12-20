@@ -24,6 +24,7 @@ Progress saves automatically (`user://save_v3.json`, IndexedDB on web).
 | Drift (e-brake) | Space | DRIFT button |
 | Hop out | E | HOP OUT button (when slow) |
 | Hop in | walk into the door ring | same |
+| Music on/off | M | – |
 | Reset progress | F9 | – |
 
 ## Building

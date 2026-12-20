@@ -85,7 +85,7 @@ func _ready() -> void:
 		r.world = world
 		r.ai_skill = RIVALS[i][2]
 		add_child(r)
-		Game.label3d(r, RIVALS[i][0], Vector3(0, 3.0, 0), RIVALS[i][1].lightened(0.3), 40)
+		Game.label3d(r, RIVALS[i][0], Vector3(0, 2.3, 0), RIVALS[i][1].lightened(0.3), 40)
 		rivals.append(r)
 	_park_rivals()
 
@@ -407,6 +407,7 @@ func _complete_spot(s: Dictionary, animate: bool) -> void:
 		var tw := create_tween()
 		tw.tween_property(piece, "scale", Vector3.ONE, 0.55).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 		_confetti(s.pos + Vector3(0, s.height + 1.0, 0))
+		Sfx.play("pop")
 		cam.shake = 0.35
 		_refresh_hud()
 
@@ -447,6 +448,7 @@ func _update_spots(dt: float) -> void:
 			elif s.hold == 0.0:
 				s.hold = -1.0
 				toast("Need %d more planks - go race!" % (s.cost - Game.planks), 2.0)
+				Sfx.play("nope")
 		elif not on:
 			s.hold = 0.0
 
@@ -544,6 +546,7 @@ func _go() -> void:
 	car.frozen = false
 	for r in rivals:
 		r.frozen = false
+	Sfx.play("go")
 	big_label.text = "GO!"
 	big_label.modulate.a = 1.0
 	create_tween().tween_property(big_label, "modulate:a", 0.0, 0.8).set_delay(0.4)
@@ -593,6 +596,7 @@ func _finish_race() -> void:
 	big_label.modulate.a = 1.0
 	create_tween().tween_property(big_label, "modulate:a", 0.0, 1.0).set_delay(1.6)
 	toast("+%d planks%s  -  build ramps in the stunt park!" % [reward, "  (best time!)" if best else ""], 4.5)
+	Sfx.play("fanfare" if place <= 2 else "chime")
 	if place == 1:
 		_confetti(car.global_position + Vector3(0, 3, 0))
 	_park_timer = 3.0
@@ -609,32 +613,38 @@ func cancel_race(reason: String) -> void:
 
 func _on_crash(impact: float) -> void:
 	cam.shake = clampf(impact / 18.0, 0.15, 0.6)
+	Sfx.play("crash", linear_to_db(clampf(impact / 15.0, 0.4, 1.0)))
 
 
 func _on_landed(t: float) -> void:
 	cam.shake = clampf(t * 0.4, 0.15, 0.5)
+	Sfx.play("land", linear_to_db(clampf(t, 0.4, 1.0)))
 	if t >= 0.7 and driving:
 		var n := maxi(1, int(t * 1.5))
 		air_awarded += n
 		Game.add_planks(n)
 		toast("AIR %.1fs   +%d" % [t, n], 1.6)
+		Sfx.play("chime", -4.0)
 
 
 func _on_turbo() -> void:
 	turbos += 1
 	cam.fov += 6.0
 	toast("TURBO!", 0.8)
+	Sfx.play("turbo")
 
 
 func _on_bounce() -> void:
 	bounces += 1
 	toast("BOING!", 0.8)
+	Sfx.play("boing")
 
 
 func _on_boost() -> void:
 	boosts_hit += 1
 	cam.fov += 8.0
 	toast("BOOST!", 0.8)
+	Sfx.play("boost")
 
 
 # --- HUD ---------------------------------------------------------------------
@@ -781,6 +791,7 @@ func _physics_process(dt: float) -> void:
 			if countdown > 0.0 and big_label.text != shown:
 				big_label.text = shown
 				big_label.modulate.a = 1.0
+				Sfx.play("beep")
 			if countdown <= 0.0:
 				_go()
 		"racing":
@@ -842,7 +853,7 @@ func _process(dt: float) -> void:
 	if driving:
 		touch_ui.set_mode("car")
 		touch_ui.set_action("HOP OUT" if speed < 6.0 and not busy and race_state == "free" else "")
-		help_label.text = "W/S gas/brake    A/D steer    SPACE drift    E hop out"
+		help_label.text = "W/S gas/brake    A/D steer    SPACE drift    E hop out    M music"
 	else:
 		touch_ui.set_mode("foot")
 		touch_ui.set_action("")
@@ -883,6 +894,7 @@ func _set_player_active(on: bool) -> void:
 
 
 func exit_car() -> void:
+	Sfx.play("click")
 	driving = false
 	enter_armed = false
 	car.driver_active = false
@@ -909,6 +921,7 @@ func _enter_car() -> void:
 	tw.tween_property(player, "global_position", door, 0.16)
 	tw.tween_property(player, "scale", Vector3.ONE * 0.4, 0.16)
 	await tw.finished
+	Sfx.play("click", 0.0, 0.8)
 	player.scale = Vector3.ONE
 	_set_player_active(false)
 	driving = true

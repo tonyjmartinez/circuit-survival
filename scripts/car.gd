@@ -26,6 +26,7 @@ const STEER_RATE := 4.5
 const STEER_RETURN := 7.0
 const OFFROAD_FACTOR := 0.7
 const BOUNCE_V := 13.0
+const WHEEL_R := 0.42
 
 @export var body_color := Game.ORANGE
 
@@ -84,71 +85,69 @@ func _ready() -> void:
 
 
 func _build_visuals() -> void:
+	# Low, wide wedge sports car. Glow is kept to thin strips (lights + skirt line).
 	_pivot = Node3D.new()
 	add_child(_pivot)
-	var paint := Game.mat(body_color, 0.55)
-	var paint_dark := Game.mat(body_color.darkened(0.25), 0.5)
-	var glass := Game.mat(Color(0.6, 0.85, 1.0), 0.15)
-	var tyre := Game.mat(Color(0.16, 0.15, 0.18), 0.9)
-	var hub := Game.mat(Color(0.96, 0.96, 0.96), 0.4)
-	# Rounded body: a capsule lying along z, squashed.
-	var body := CapsuleMesh.new()
-	body.radius = 1.0
-	body.height = 4.0
-	body.radial_segments = 20
-	body.rings = 6
-	var b := MeshInstance3D.new()
-	b.mesh = body
-	b.material_override = paint
-	b.rotation.x = PI / 2
-	b.scale = Vector3(1.05, 1.0, 0.55)
-	b.position = Vector3(0, 0.95, 0.05)
-	_pivot.add_child(b)
-	# Cabin bubble
-	var cab := Game.sphere(_pivot, 0.95, Vector3(0, 1.55, 0.35), glass, true, 0.75)
-	cab.scale = Vector3(0.95, 1.0, 1.25)
-	Game.box(_pivot, Vector3(1.5, 0.12, 0.9), Vector3(0, 2.05, 0.45), paint, true)
-	Game.box(_pivot, Vector3(2.15, 0.35, 0.5), Vector3(0, 0.6, -1.95), paint_dark, true)
-	Game.box(_pivot, Vector3(2.15, 0.35, 0.5), Vector3(0, 0.6, 2.0), paint_dark, true)
-	var lamp := Game.glow(Color(1, 1, 0.85), 1.2)
-	Game.sphere(_pivot, 0.2, Vector3(-0.65, 0.95, -2.0), lamp)
-	Game.sphere(_pivot, 0.2, Vector3(0.65, 0.95, -2.0), lamp)
-	_tail_mat = Game.glow(Color(1, 0.25, 0.25), 0.6)
-	# Underglow (every car) + headlights (player only): neon night vibe.
+	var paint := Game.mat(body_color, 0.28, 0.35)
+	var dark := Game.mat(Color(0.07, 0.07, 0.09), 0.5)
+	var glass := Game.mat(Color(0.08, 0.1, 0.16), 0.08, 0.6)
+	var tyre := Game.mat(Color(0.1, 0.1, 0.12), 0.9)
+	var rim := Game.mat(Color(0.75, 0.76, 0.8), 0.25, 0.8)
+	Game.box(_pivot, Vector3(2.05, 0.4, 4.4), Vector3(0, 0.5, 0), paint, true)             # chassis
+	for x in [-0.97, 0.97]:
+		for z in [-1.35, 1.35]:
+			Game.box(_pivot, Vector3(0.36, 0.42, 1.2), Vector3(x, 0.64, z), paint, true)     # fender flares
+	var hood := Game.box(_pivot, Vector3(1.9, 0.12, 1.8), Vector3(0, 0.72, -1.3), paint, true)
+	hood.rotation.x = -0.14                                                                   # nose slopes down
+	Game.box(_pivot, Vector3(1.9, 0.14, 1.3), Vector3(0, 0.76, 1.5), paint, true)          # rear deck
+	var canopy := Game.sphere(_pivot, 1.0, Vector3(0, 0.78, 0.25), glass, true)
+	canopy.scale = Vector3(0.78, 0.38, 1.3)
+	Game.box(_pivot, Vector3(1.1, 0.05, 0.8), Vector3(0, 1.15, 0.4), paint)                # roof panel
+	Game.box(_pivot, Vector3(2.12, 0.06, 0.45), Vector3(0, 0.3, -2.15), dark, true)        # splitter
+	Game.box(_pivot, Vector3(1.8, 0.22, 0.3), Vector3(0, 0.38, 2.2), dark)                 # diffuser
+	Game.box(_pivot, Vector3(2.05, 0.07, 0.45), Vector3(0, 1.18, 2.0), paint, true)        # wing
+	for x in [-0.6, 0.6]:
+		Game.box(_pivot, Vector3(0.08, 0.36, 0.18), Vector3(x, 0.98, 2.0), dark)
+	# Lights: slim headlight strips, a full-width tail bar, a faint skirt line.
+	var lamp := Game.glow(Color(0.85, 0.95, 1.0), 1.8)
+	for x in [-0.62, 0.62]:
+		Game.box(_pivot, Vector3(0.55, 0.07, 0.06), Vector3(x, 0.66, -2.21), lamp)
+	_tail_mat = Game.glow(Color(1, 0.15, 0.2), 1.0)
+	Game.box(_pivot, Vector3(1.8, 0.08, 0.05), Vector3(0, 0.72, 2.21), _tail_mat)
+	var accent := Game.glow(body_color.lightened(0.35), 0.9)
+	for x in [-1.04, 1.04]:
+		Game.box(_pivot, Vector3(0.04, 0.05, 2.9), Vector3(x, 0.36, 0), accent)
+	# Underglow (every car) + headlights (player only).
 	var under := OmniLight3D.new()
 	under.light_color = body_color.lightened(0.2)
-	under.omni_range = 4.5
-	under.light_energy = 2.5
-	under.position = Vector3(0, 0.3, 0)
+	under.omni_range = 4.0
+	under.light_energy = 1.8
+	under.position = Vector3(0, 0.25, 0)
 	add_child(under)
 	if is_player:
 		var head := SpotLight3D.new()
-		head.light_color = Color(1.0, 0.95, 0.8)
+		head.light_color = Color(0.95, 0.97, 1.0)
 		head.spot_range = 45.0
 		head.spot_angle = 32.0
 		head.light_energy = 4.0
-		head.position = Vector3(0, 1.0, -2.2)
-		head.rotation_degrees = Vector3(-8, 0, 0)
+		head.position = Vector3(0, 0.7, -2.3)
+		head.rotation_degrees = Vector3(-6, 0, 0)
 		add_child(head)
-	Game.box(_pivot, Vector3(0.45, 0.2, 0.08), Vector3(-0.6, 1.0, 2.1), _tail_mat)
-	Game.box(_pivot, Vector3(0.45, 0.2, 0.08), Vector3(0.6, 1.0, 2.1), _tail_mat)
-	# Spoiler
-	Game.box(_pivot, Vector3(1.8, 0.1, 0.5), Vector3(0, 1.75, 1.85), paint_dark, true)
-	for x in [-0.7, 0.7]:
-		Game.box(_pivot, Vector3(0.1, 0.4, 0.2), Vector3(x, 1.5, 1.85), paint_dark)
-	# Chunky wheels
-	for x in [-1.0, 1.0]:
-		for z in [-1.3, 1.3]:
+	# Low-profile wheels with silver spokes.
+	for x in [-0.98, 0.98]:
+		for z in [-1.35, 1.35]:
 			var steer_pivot := Node3D.new()
-			steer_pivot.position = Vector3(x, 0.55, z)
+			steer_pivot.position = Vector3(x, WHEEL_R, z)
 			add_child(steer_pivot)
 			var spin := Node3D.new()
 			steer_pivot.add_child(spin)
-			var t := Game.cylinder(spin, 0.55, 0.55, 0.5, Vector3.ZERO, tyre, true, 18)
+			var t := Game.cylinder(spin, WHEEL_R, WHEEL_R, 0.36, Vector3.ZERO, tyre, true, 20)
 			t.rotation.z = PI / 2
-			var h := Game.cylinder(spin, 0.3, 0.3, 0.52, Vector3.ZERO, hub, false, 12)
+			var h := Game.cylinder(spin, 0.28, 0.28, 0.38, Vector3.ZERO, dark, false, 16)
 			h.rotation.z = PI / 2
-			Game.box(spin, Vector3(0.53, 0.12, 0.5), Vector3.ZERO, Game.mat(body_color.lightened(0.2)))
+			for k in range(3):
+				var spoke := Game.box(spin, Vector3(0.39, 0.06, 0.5), Vector3.ZERO, rim)
+				spoke.rotation.x = k * PI / 3.0
 			_all_wheels.append(spin)
 			if z < 0.0:
 				_front_wheels.append(steer_pivot)
@@ -184,7 +183,7 @@ func _build_fx() -> void:
 	_smoke.material_override = Game.mat(Color(1, 1, 1, 0.75))
 	add_child(_smoke)
 
-	_flame = Game.cylinder(self, 0.0, 0.35, 1.2, Vector3(0, 0.8, 2.6), Game.glow(Color(1.0, 0.6, 0.2), 3.0, 0.9))
+	_flame = Game.cylinder(self, 0.0, 0.28, 1.0, Vector3(0, 0.45, 2.85), Game.glow(Color(1.0, 0.6, 0.2), 3.0, 0.9))
 	_flame.rotation.x = -PI / 2
 	_flame.visible = false
 
@@ -461,14 +460,14 @@ func _update_visuals(dt: float, f: float, lat_acc: float, long_acc: float, braki
 	_pivot.scale = Vector3(1.0 + _squash * 0.5, 1.0 - _squash, 1.0 + _squash * 0.3)
 	for w in _front_wheels:
 		w.rotation.y = -_steer * 0.5
-	_wheel_spin += f * dt / 0.55
+	_wheel_spin += f * dt / WHEEL_R
 	for s in _all_wheels:
 		s.rotation.x = -_wheel_spin
 	_smoke.emitting = sliding or (boost_time > 0.0 and absf(f) > 5.0)
 	_flame.visible = boost_time > 0.0
 	if _flame.visible:
 		_flame.scale = Vector3.ONE * (0.8 + randf() * 0.4)
-	_tail_mat.emission_energy_multiplier = 2.5 if braking else 0.6
+	_tail_mat.emission_energy_multiplier = 3.0 if braking else 1.0
 	if sliding:
 		_skid_timer -= dt
 		if _skid_timer <= 0.0:

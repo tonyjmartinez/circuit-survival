@@ -29,9 +29,10 @@ Each mechanic gets a step in `tests/autopilot_test.gd` (or a new test there).
 
 ## Feel & presentation
 - [x] Subtle, small HUD text; big text only for countdown/place
+- [x] Sports-car look: low wedge body, wing, slim headlight strips + full-width tail bar (brighter on brake), faint skirt glow
 - [x] Procedural engine hum + tyre screech (player car)
+- [x] Sound effects (countdown, GO, boost, turbo, landing, crash, build pop, chime, boing, fanfare, hop in/out) + night-drive music loop, all synthesised (M toggles music)
 - [x] Works on web (desktop) and Android landscape
-- [ ] Music loop, build/landing sounds
 - [ ] First-time onboarding beyond the hints
 - [ ] Simple title/pause menu with reset progress (beyond F9)
 
