@@ -9,6 +9,7 @@ signal crashed(impact: float)
 signal landed(air_time: float)
 signal boosted
 signal bounced
+signal turbo  # player launched off a ramp: free boost
 
 const MAX_SPEED := 34.0
 const REVERSE_MAX := 10.0
@@ -20,6 +21,7 @@ const MAX_STEER := 0.55
 const GRIP := 32.0
 const DRIFT_GRIP := 7.0
 const GRAVITY := 24.0
+const AIR_GRAVITY := 17.0  # floatier jumps
 const STEER_RATE := 4.5
 const STEER_RETURN := 7.0
 const OFFROAD_FACTOR := 0.7
@@ -41,6 +43,9 @@ var world: Node  # for road_distance / AI path
 # AI
 var ai_skill := 1.0   # multiplier on target speed
 var ai_idx := -1
+var obstacles: Array = []  # Node3Ds the AI steers around (other cars, player)
+var _stuck := 0.0
+var _reverse := 0.0
 
 var _steer := 0.0
 var _on_ramp := false
@@ -109,6 +114,22 @@ func _build_visuals() -> void:
 	Game.sphere(_pivot, 0.2, Vector3(-0.65, 0.95, -2.0), lamp)
 	Game.sphere(_pivot, 0.2, Vector3(0.65, 0.95, -2.0), lamp)
 	_tail_mat = Game.glow(Color(1, 0.25, 0.25), 0.6)
+	# Underglow (every car) + headlights (player only): neon night vibe.
+	var under := OmniLight3D.new()
+	under.light_color = body_color.lightened(0.2)
+	under.omni_range = 4.5
+	under.light_energy = 2.5
+	under.position = Vector3(0, 0.3, 0)
+	add_child(under)
+	if is_player:
+		var head := SpotLight3D.new()
+		head.light_color = Color(1.0, 0.95, 0.8)
+		head.spot_range = 45.0
+		head.spot_angle = 32.0
+		head.light_energy = 4.0
+		head.position = Vector3(0, 1.0, -2.2)
+		head.rotation_degrees = Vector3(-8, 0, 0)
+		add_child(head)
 	Game.box(_pivot, Vector3(0.45, 0.2, 0.08), Vector3(-0.6, 1.0, 2.1), _tail_mat)
 	Game.box(_pivot, Vector3(0.45, 0.2, 0.08), Vector3(0.6, 1.0, 2.1), _tail_mat)
 	# Spoiler
@@ -259,14 +280,40 @@ func _ai_inputs() -> Array:
 	var speed := absf(forward_speed)
 	var look := int((8.0 + speed * 0.45) / 2.0)
 	var target: Vector3 = world.point_at(ai_idx + look)
-	var to := target - global_position
 	var fwd := -global_transform.basis.z
+	var right := global_transform.basis.x
+	# Avoidance: if something is in our lane ahead, aim beside it instead.
+	var shift := 0.0
+	var blocked := false
+	var reach := 10.0 + speed * 0.6
+	var nearest := INF
+	for o in obstacles:
+		if o == self or not is_instance_valid(o) or not o.visible:
+			continue
+		var lp: Vector3 = to_local(o.global_position)
+		if lp.z < -0.5 and lp.z > -reach and absf(lp.x) < 3.0 and -lp.z < nearest:
+			nearest = -lp.z
+			var side := -1.0 if lp.x > 0.0 else 1.0  # pass on the open side
+			if absf(lp.x) < 0.4:
+				side = 1.0 if world.road_distance(o.global_position + right * 3.5) < 6.5 else -1.0
+			shift = side
+			target = o.global_position + right * side * 3.6 - fwd * 1.5
+			blocked = lp.z > -5.0 and absf(lp.x) < 2.3
+	var to := target - global_position
 	var ang := fwd.signed_angle_to(Vector3(to.x, 0, to.z), Vector3.UP)
 	var t0: Vector3 = world.tangent_at(ai_idx + 4)
 	var t1: Vector3 = world.tangent_at(ai_idx + 26)
 	var turn := t0.angle_to(t1)
 	var target_speed := lerpf(MAX_SPEED * 0.95, 15.0, clampf(turn / 1.1, 0.0, 1.0)) * ai_skill
-	return [clampf(-ang * 2.4, -1.0, 1.0), speed < target_speed, speed > target_speed + 4.0, false]
+	if shift != 0.0:
+		target_speed = minf(target_speed, 18.0)
+	if blocked:
+		target_speed = minf(target_speed, 6.0)
+	# Stuck (pinned against something)? Back up with opposite lock for a moment.
+	if _reverse > 0.0:
+		return [clampf(ang * 2.0, -1.0, 1.0), false, true, false]
+	var steer := clampf(-ang * 2.4, -1.0, 1.0)
+	return [steer, speed < target_speed, speed > target_speed + 4.0, false]
 
 
 func _physics_process(dt: float) -> void:
@@ -278,6 +325,12 @@ func _physics_process(dt: float) -> void:
 		_smoke.emitting = false
 		return
 	var inp := _inputs()
+	if not is_player and driver_active:
+		_reverse = maxf(0.0, _reverse - dt)
+		_stuck = _stuck + dt if absf(forward_speed) < 1.0 and _reverse <= 0.0 else 0.0
+		if _stuck > 1.2:
+			_stuck = 0.0
+			_reverse = 1.0
 	var steer_target: float = inp[0]
 	var gas: bool = inp[1]
 	var braking: bool = inp[2]
@@ -330,8 +383,8 @@ func _physics_process(dt: float) -> void:
 		if ebrake and absf(f) > 8.0:
 			yaw_rate *= 1.4
 		rotate_y(-yaw_rate * dt)
-		if _on_boost(global_position) and boost_time < 1.0:
-			if boost_time <= 0.0 and is_player:
+		if is_player and _on_boost(global_position) and boost_time < 1.0:
+			if boost_time <= 0.0:
 				boosted.emit()
 			boost_time = 1.3
 	else:
@@ -347,8 +400,11 @@ func _physics_process(dt: float) -> void:
 		velocity.y = 0.0
 		floor_snap_length = 0.0
 	elif was_on_ramp and global_position.y > 0.3:
-		velocity.y = maxf(f * _ramp_slope * 1.05, 2.0)
+		velocity.y = maxf(f * _ramp_slope * 1.25 + 1.5, 3.0)
 		floor_snap_length = 0.0
+		if is_player and f > 8.0:
+			boost_time = maxf(boost_time, 1.4)  # only you get a turbo off your ramps
+			turbo.emit()
 	elif is_on_floor() and absf(f) > 6.0 and _on_pad(Game.bouncers, global_position):
 		velocity.y = BOUNCE_V  # boing (needs speed, so you can't farm it parked)
 		floor_snap_length = 0.0
@@ -359,7 +415,7 @@ func _physics_process(dt: float) -> void:
 		velocity.y = -0.5
 		floor_snap_length = 0.4
 	else:
-		velocity.y -= GRAVITY * dt
+		velocity.y -= (AIR_GRAVITY if velocity.y > -6.0 else GRAVITY) * dt
 		floor_snap_length = 0.0
 
 	var pre := Vector2(velocity.x, velocity.z).length()

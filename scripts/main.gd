@@ -44,6 +44,7 @@ var spots: Array = []       # see _add_spot
 var air_awarded := 0
 var boosts_hit := 0
 var bounces := 0
+var turbos := 0
 
 var _t := 0.0
 var _toast_timer := 0.0
@@ -75,6 +76,7 @@ func _ready() -> void:
 	car.landed.connect(_on_landed)
 	car.boosted.connect(_on_boost)
 	car.bounced.connect(_on_bounce)
+	car.turbo.connect(_on_turbo)
 
 	for i in range(RIVALS.size()):
 		var r: CharacterBody3D = CarScript.new()
@@ -90,6 +92,8 @@ func _ready() -> void:
 	player = PlayerScript.new()
 	add_child(player)
 	_set_player_active(false)
+	for r in rivals:
+		r.obstacles = [car, player] + rivals
 
 	cam = CamScript.new()
 	cam.far = 900.0
@@ -128,35 +132,42 @@ func _build_environment() -> void:
 	var env := Environment.new()
 	var sky := Sky.new()
 	var sm := ProceduralSkyMaterial.new()
-	sm.sky_top_color = Color(0.32, 0.6, 0.98)
-	sm.sky_horizon_color = Color(0.75, 0.88, 1.0)
-	sm.ground_horizon_color = Color(0.75, 0.88, 1.0)
-	sm.ground_bottom_color = Color(0.45, 0.65, 0.45)
-	sm.sun_angle_max = 20.0
+	sm.sky_top_color = Color(0.03, 0.02, 0.1)
+	sm.sky_horizon_color = Color(0.3, 0.1, 0.35)
+	sm.ground_horizon_color = Color(0.3, 0.1, 0.35)
+	sm.ground_bottom_color = Color(0.02, 0.01, 0.05)
+	sm.sun_angle_max = 0.0
 	sky.sky_material = sm
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.45
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.45, 0.4, 0.7)
+	env.ambient_light_energy = 0.7
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = 0.85
+	env.tonemap_exposure = 1.1
+	env.glow_enabled = true
+	env.glow_intensity = 0.9
+	env.glow_strength = 1.0
+	env.glow_bloom = 0.05
+	env.glow_hdr_threshold = 0.9
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.78, 0.88, 1.0)
-	env.fog_density = 0.0016
+	env.fog_light_color = Color(0.2, 0.08, 0.28)
+	env.fog_density = 0.004
 	env.fog_sky_affect = 0.0
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
 
-	var sun := DirectionalLight3D.new()
-	sun.light_color = Color(1.0, 0.96, 0.88)
-	sun.light_energy = 1.0
-	sun.rotation_degrees = Vector3(-50, 35, 0)
-	sun.shadow_enabled = true
-	sun.shadow_opacity = 0.65
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	sun.directional_shadow_max_distance = 120.0
-	add_child(sun)
+	var moon := DirectionalLight3D.new()
+	moon.light_color = Color(0.6, 0.65, 1.0)
+	moon.light_energy = 0.45
+	moon.rotation_degrees = Vector3(-55, 35, 0)
+	moon.shadow_enabled = true
+	moon.shadow_opacity = 0.6
+	moon.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	moon.directional_shadow_max_distance = 100.0
+	add_child(moon)
 
 
 func _static_box(parent: Node3D, size: Vector3, pos: Vector3) -> void:
@@ -193,6 +204,14 @@ func _build_home() -> void:
 	Game.box(home, Vector3(1.6, 1.4, 0.12), Vector3(5.6, 3.3, -4.05), Game.mat(Color(0.6, 0.85, 1.0), 0.2))
 	Game.box(home, Vector3(1.0, 2.2, 1.0), Vector3(4.5, 8.2, 1.5), Game.mat(Color(0.85, 0.5, 0.4)), true)
 	_static_box(home, Vector3(14, 5, 8), Vector3(0, 2.5, 0))
+	Game.box(home, Vector3(14.3, 0.15, 0.15), Vector3(0, 5.05, -4.1), Game.glow(Color(1.0, 0.35, 0.7), 3.0))
+	Game.box(home, Vector3(6.4, 0.12, 0.12), Vector3(-2.5, 3.7, -4.15), Game.glow(Color(0.3, 1.0, 1.0), 3.0))
+	var porch := OmniLight3D.new()
+	porch.light_color = Color(1.0, 0.75, 0.55)
+	porch.omni_range = 18.0
+	porch.light_energy = 1.6
+	porch.position = Vector3(0, 4.0, -7.0)
+	home.add_child(porch)
 	# Bushes with flowers along the front of the house
 	var flower_cols := [Game.PINK, Game.YELLOW, Color(1, 1, 1), Game.PURPLE]
 	for i in range(18):
@@ -207,7 +226,7 @@ func _build_home() -> void:
 	# Stunt park sign west of the yard
 	for z in [-2.5, 4.5]:
 		Game.cylinder(self, 0.15, 0.15, 4.4, Vector3(-20, 2.2, z), Game.mat(Color(1, 1, 1)), true)
-	Game.box(self, Vector3(0.3, 1.6, 7.6), Vector3(-20, 4.4, 1), Game.mat(Game.YELLOW), true)
+	Game.box(self, Vector3(0.3, 1.6, 7.6), Vector3(-20, 4.4, 1), Game.glow(Game.YELLOW, 1.4), true)
 	for face in [-1.0, 1.0]:
 		var t := Label3D.new()
 		t.text = "STUNT PARK"
@@ -246,8 +265,13 @@ func _define_spots() -> void:
 	_add_spot("ramp_small", "ramp", Vector3(-45, 0, 5), west, 8.0, 2.0, 6.0, 3)
 	_add_spot("ramp_big", "ramp", Vector3(-82, 0, 5), west, 12.0, 4.0, 7.0, 6)
 	_add_spot("boost_track", "boost", Vector3(22, 0, -38.6), Vector3(1, 0, 0), 5.0, 0.0, 9.0, 4)
+	# Track pieces: rivals get no turbo off these, you do.
 	var i: int = world.nearest_index(Vector3(-45, 0, -247))
 	_add_spot("jump_track", "ramp", world.point_at(i), world.tangent_at(i), 10.0, 1.5, 13.0, 8)
+	i = world.nearest_index(Vector3(-128, 0, -120))
+	_add_spot("jump_track2", "ramp", world.point_at(i), world.tangent_at(i), 10.0, 1.6, 13.0, 7)
+	i = world.nearest_index(Vector3(50, 0, -250))
+	_add_spot("boost_track2", "boost", world.point_at(i), world.tangent_at(i), 5.0, 0.0, 9.0, 5)
 
 
 func spot(id: String) -> Dictionary:
@@ -308,7 +332,9 @@ func _make_piece(s: Dictionary, ghost: bool) -> Node3D:
 				var rail := Game.box(root, Vector3(slope_len, 0.3, 0.3), Vector3(0, s.height * 0.5 + 0.15, z), Game.mat(Game.ORANGE), true)
 				rail.rotation.z = ang
 			# Solid back face so you can't drive through it the wrong way.
-			_static_box(root, Vector3(0.4, maxf(s.height - 0.4, 0.2), s.width), Vector3(s.length * 0.5 + 0.2, maxf(s.height - 0.4, 0.2) * 0.5, 0))
+			# Kept low so a car's nose never clips it while riding up to the lip.
+			var wall_h: float = maxf(s.height * 0.5, 0.2)
+			_static_box(root, Vector3(0.4, wall_h, s.width), Vector3(s.length * 0.5 + 0.6, wall_h * 0.5, 0))
 	else:
 		root.rotation.y = atan2(-d.x, -d.z)  # local -z = forward
 		var pm2 := PlaneMesh.new()
@@ -353,8 +379,10 @@ func _refresh_spot_label(s: Dictionary) -> void:
 	var what: String = {"ramp": "RAMP", "boost": "BOOST", "bounce": "BOUNCE PAD"}[s.kind]
 	if s.id == "ramp_big":
 		what = "BIG RAMP"
-	elif s.id == "jump_track":
+	elif s.id.begins_with("jump_track"):
 		what = "TRACK JUMP"
+	elif s.id.begins_with("boost_track"):
+		what = "TRACK BOOST"
 	l.text = "%s\n%d planks" % [what, s.cost]
 	l.modulate = Color(1, 1, 1) if Game.planks >= s.cost else Color(1, 0.85, 0.85, 0.75)
 
@@ -590,6 +618,12 @@ func _on_landed(t: float) -> void:
 		air_awarded += n
 		Game.add_planks(n)
 		toast("AIR %.1fs   +%d" % [t, n], 1.6)
+
+
+func _on_turbo() -> void:
+	turbos += 1
+	cam.fov += 6.0
+	toast("TURBO!", 0.8)
 
 
 func _on_bounce() -> void:

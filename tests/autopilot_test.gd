@@ -1,7 +1,8 @@
 extends Node
 ## Headless gameplay test for v0.3. An autopilot plays the loop:
 ##   drive into the RACE start box -> countdown -> 2 laps vs 3 AI rivals
-##   -> planks by place -> stop on build plates (boost pad + ramp get built)
+##   -> planks by place -> a rival steers around the parked player car
+##   -> stop on build plates (boost pad + ramp get built)
 ##   -> full-throttle run over the boost and off the ramp (boost + air time)
 ##   -> build a bounce pad and drive across it (boing)
 ##   -> hop out, walk away, walk back into the driver door (auto hop-in).
@@ -140,7 +141,28 @@ func _physics_process(_dt: float) -> void:
 				check("race finishes after %d laps" % main.LAPS, Game.races_run == 1,
 					"place %d, %.1fs; rivals %s" % [main.last_place, Game.best_time, ", ".join(others)])
 				check("planks awarded by place", Game.planks == main.REWARDS[main.last_place - 1], "%d planks" % Game.planks)
-				goto("build")
+				goto("avoid")
+		"avoid":
+			# A rival comes up behind the stopped player car and must steer around it.
+			idle()
+			var r: CharacterBody3D = main.rivals[0]
+			var s0: int = w.start_idx
+			if phase_frames == 240:  # rivals are parked by now
+				place_car(w.point_at(s0 + 12) + Vector3(0, 0.05, 0), atan2(-w.tangent_at(s0 + 12).x, -w.tangent_at(s0 + 12).z))
+				var t: Vector3 = w.tangent_at(s0)
+				r.global_transform = Transform3D(Basis(Vector3.UP, atan2(-t.x, -t.z)), w.point_at(s0) + Vector3(0, 0.05, 0))
+				r.ai_idx = -1
+				r.frozen = false
+			elif phase_frames > 240:
+				var past: float = (r.global_position - w.point_at(s0 + 12)).dot(w.tangent_at(s0 + 12))
+				if past > 8.0:
+					check("rivals steer around a stopped player", true, "passed in %.1fs" % ((phase_frames - 240) / 60.0))
+					main._park_rivals()
+					goto("build")
+				elif phase_frames > 240 + 60 * 10:
+					check("rivals steer around a stopped player", false, "rival stuck %.1f m behind" % -past)
+					main._park_rivals()
+					goto("build")
 		"build":
 			if waypoints.is_empty():
 				Game.add_planks(20)
@@ -161,6 +183,7 @@ func _physics_process(_dt: float) -> void:
 				drive_to(Vector3(-140, 0, 5), 60.0)
 			if max_air > 0.7 and main.car.is_on_floor():
 				check("boost pad fires", main.boosts_hit >= 1, "%d boosts" % main.boosts_hit)
+				check("launching off your ramp gives you a turbo", main.turbos >= 1, "%d turbos" % main.turbos)
 				check("ramp launches the car (air time pays planks)", main.air_awarded > 0, "air %.2fs, +%d" % [max_air, main.air_awarded])
 				goto("bounce")
 			elif phase_frames > 60 * 12:

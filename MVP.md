@@ -9,14 +9,16 @@ Run `GODOT=/path/to/godot4.3 tools/verify.sh` for the automated checks.
 Each mechanic gets a step in `tests/autopilot_test.gd` (or a new test there).
 
 ## Core loop (v0.3 "cute stunts")
-- [x] Cute sunny toy town: one curbed circuit beside your yard, few buildings, round trees
+- [x] Cute neon-Tokyo night city: glowing track lines, towers with lit windows + neon signs, lanterns, car underglow + headlights
 - [x] Driving feel: grip-limited steering, smoothed input, drift on e-brake, body roll/squash, skid marks + smoke, off-road slowdown
 - [x] Races are obvious: big RACE arch, pink beacon + start box, compass arrow, HUD goal
 - [x] Rival cars: 3 named AI racers (rubber-banded), 3-2-1 countdown, 2 laps, POS/LAP HUD
 - [x] Planks by finishing place (8/5/3/2)
 - [x] Building = stunts: stop on a blue plate to build ramps and boost pads (blueprint ghost, flying planks, pop + confetti)
 - [x] Ramps launch the car; air time pays bonus planks; boost pads fire
-- [x] Track pieces too: a boost on the start straight and a jump on the back straight (rivals use them)
+- [x] Track pieces too: 2 boosts + 2 jumps on the race track; only you get a turbo off jumps and boosts (rivals don't)
+- [x] Rivals steer around stopped/slow cars (and back out if pinned)
+- [x] Jumps have no hidden ceiling: floatier air, stronger launch
 - [x] Hop out (E / HOP OUT), walk back into the yellow door ring to hop in
 - [x] Progress saves (planks, builds, wins, best time)
 - [x] Bounce pad build piece (stunt park): drive across at speed for a ~1 s pop of air

@@ -1,6 +1,7 @@
 extends Node3D
-## Sunny toy-town world: soft grass, one curbed race circuit right next to
-## your yard, round trees, a few pastel houses, a grandstand, puffy clouds.
+## Neon night toy city: one curbed race circuit right next to your yard,
+## lined with chunky towers (lit windows, neon signs), glowing street lamps,
+## a few dark park trees in the infield.
 ##
 ## Exposes `loop` (closed, dense polyline of the circuit, ~2 m spacing, in
 ## race direction) and helpers for distances/tangents along it.
@@ -11,6 +12,7 @@ const LOOP_CTRL := [
 	Vector2(92, -232), Vector2(0, -258), Vector2(-92, -236), Vector2(-132, -160), Vector2(-116, -82),
 ]
 const START_LINE := Vector3(-30, 0, -35.4)  # on the spline; race goes +x here
+const START_LINE_2D := Vector2(-30, -35.4)
 
 var loop := PackedVector3Array()
 var start_idx := 0
@@ -30,9 +32,9 @@ func _ready() -> void:
 	_build_ground()
 	_build_road()
 	_build_start()
-	_build_houses()
+	_build_city()
+	_build_lamps()
 	_build_trees()
-	_build_clouds()
 	_build_walls()
 
 
@@ -120,16 +122,14 @@ float noise(vec2 p) {
 void vertex() { wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
 void fragment() {
 	vec2 p = wpos.xz;
-	float big = noise(p * 0.012) * 0.65 + noise(p * 0.04) * 0.35;
-	vec3 a = vec3(0.52, 0.74, 0.42);
-	vec3 b = vec3(0.62, 0.8, 0.46);
-	vec3 col = mix(a, b, smoothstep(0.35, 0.7, big));
-	float stripes = step(0.5, fract((p.x + p.y) * 0.05));
-	col *= 0.97 + 0.03 * stripes;
+	float big = noise(p * 0.02) * 0.6 + noise(p * 0.08) * 0.4;
+	vec2 slab = abs(fract(p / 6.0) - 0.5);
+	vec3 col = mix(vec3(0.2, 0.19, 0.27), vec3(0.25, 0.23, 0.32), big);
+	col *= 1.0 - 0.18 * step(0.48, max(slab.x, slab.y));
 	vec2 y = abs(p - vec2(0.0, -3.0));
 	float yard = 1.0 - step(15.5, max(y.x, y.y * 0.85));
 	vec2 tile = abs(fract(p / 3.0) - 0.5);
-	vec3 pave = vec3(0.86, 0.8, 0.72) * (1.0 - 0.06 * step(0.47, max(tile.x, tile.y)));
+	vec3 pave = vec3(0.55, 0.5, 0.56) * (1.0 - 0.1 * step(0.47, max(tile.x, tile.y)));
 	float drive = (1.0 - step(5.0, abs(p.x))) * step(-34.0, p.y) * (1.0 - step(-10.0, p.y));
 	col = mix(col, pave, max(yard, drive));
 	ALBEDO = pow(col, vec3(2.2));
@@ -162,15 +162,16 @@ shader_type spatial;
 render_mode cull_disabled, specular_disabled;
 void fragment() {
 	float u = abs(UV.x - 0.5);
-	vec3 col = vec3(0.55, 0.56, 0.6);
+	vec3 col = vec3(0.3, 0.3, 0.4);
 	float edge = step(0.41, u) * (1.0 - step(0.43, u));
 	float center = (1.0 - step(0.008, u)) * step(fract(UV.y * 2.5), 0.5);
-	col = mix(col, vec3(1.0), edge);
-	col = mix(col, vec3(1.0, 0.85, 0.3), center);
 	float curb = step(0.44, u);
-	vec3 cc = mix(vec3(0.95, 0.25, 0.25), vec3(1.0), step(0.5, fract(UV.y * 4.0)));
+	vec3 cc = mix(vec3(1.0, 0.3, 0.6), vec3(1.0), step(0.5, fract(UV.y * 4.0)));
+	col = mix(col, vec3(0.4, 1.0, 1.0), edge);
+	col = mix(col, vec3(1.0, 0.85, 0.3), center);
 	col = mix(col, cc, curb);
 	ALBEDO = pow(col, vec3(2.2));
+	EMISSION = pow(vec3(0.4, 1.0, 1.0), vec3(2.2)) * edge * 1.6 + pow(vec3(1.0, 0.85, 0.3), vec3(2.2)) * center * 1.2 + pow(cc, vec3(2.2)) * curb * 0.35;
 	ROUGHNESS = 0.9;
 }
 """
@@ -226,6 +227,10 @@ func _build_start() -> void:
 		Game.cylinder(s, 0.45, 0.55, 8.0, Vector3(0, 4.0, z), red, true)
 		Game.sphere(s, 0.7, Vector3(0, 8.2, z), Game.mat(Game.YELLOW), true)
 	Game.box(s, Vector3(1.2, 2.0, 18.0), Vector3(0, 7.2, 0), Game.mat(Color(0.98, 0.98, 0.95)), true)
+	for y in [6.1, 8.3]:
+		Game.box(s, Vector3(1.3, 0.12, 18.4), Vector3(0, y, 0), Game.glow(Color(0.3, 1.0, 1.0), 3.0))
+	for z in [-8.6, 8.6]:
+		Game.box(s, Vector3(0.12, 7.6, 1.2), Vector3(0, 3.8, z), Game.glow(Color(1.0, 0.3, 0.6), 2.5))
 	for i in range(18):
 		Game.box(s, Vector3(1.22, 0.5, 1.0), Vector3(0, 6.45 if i % 2 == 0 else 7.95, -8.5 + i), dark)
 	for face in [-1.0, 1.0]:
@@ -252,13 +257,12 @@ func _build_start() -> void:
 		Game.cylinder(stand, 0.2, 0.2, 5.2, Vector3(x, 2.6, 0.6), white, true)
 	_static(stand, Vector3(27, 5, 6), Vector3(0, 2.5, -2.5))
 	# Bunting flags along the start straight
-	var flag_cols := [Game.PINK, Game.YELLOW, Game.BLUE, Game.MINT, Game.ORANGE]
+	var flag_cols := [Color(1, 0.3, 0.35), Game.YELLOW, Color(1, 0.3, 0.35), Game.PINK, Game.ORANGE]
 	for i in range(10):
 		var x := -18.0 + i * 6.0
 		if absf(x) < 7.0:
 			continue
-		var f := Game.box(self, Vector3(0.05, 0.9, 0.7), Vector3(x, 3.4, -26.0), Game.mat(flag_cols[i % 5]))
-		f.rotation.x = 0.2
+		Game.sphere(self, 0.45, Vector3(x, 3.4, -26.0), Game.glow(flag_cols[i % 5], 2.2), false, 1.3)
 	for x in [-21.0, -7.0, 7.0, 39.0]:
 		Game.cylinder(self, 0.08, 0.08, 4.0, Vector3(x, 2.0, -26.0), white, true)
 	_keepout.append([Vector2(-35, -56), 16.0])
@@ -277,39 +281,137 @@ func _static(parent: Node3D, size: Vector3, pos: Vector3) -> void:
 
 # --- Scenery ----------------------------------------------------------------
 
-func _house(c: Vector2, rot: float, wall: Color, roof: Color, size := Vector3(8, 4.5, 7)) -> void:
-	var h := Node3D.new()
-	h.position = Vector3(c.x, 0, c.y)
-	h.rotation.y = rot
-	add_child(h)
-	Game.box(h, size, Vector3(0, size.y / 2.0, 0), Game.mat(wall), true)
-	var roof_mesh := PrismMesh.new()
-	roof_mesh.size = Vector3(size.x + 1.0, 3.0, size.z + 1.0)
-	var r := MeshInstance3D.new()
-	r.mesh = roof_mesh
-	r.material_override = Game.mat(roof)
-	r.position = Vector3(0, size.y + 1.5, 0)
-	r.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	h.add_child(r)
-	var win := Game.mat(Color(0.55, 0.8, 1.0), 0.3)
-	var frame := Game.mat(Color(1, 1, 1))
-	for x in [-size.x * 0.28, size.x * 0.28]:
-		Game.box(h, Vector3(1.5, 1.5, 0.1), Vector3(x, size.y * 0.55, size.z / 2.0 + 0.02), frame)
-		Game.box(h, Vector3(1.2, 1.2, 0.12), Vector3(x, size.y * 0.55, size.z / 2.0 + 0.03), win)
-	Game.box(h, Vector3(1.4, 2.4, 0.12), Vector3(0, 1.2, size.z / 2.0 + 0.03), Game.mat(Color(0.6, 0.38, 0.25)))
-	_static(h, size, Vector3(0, size.y / 2.0, 0))
-	_keepout.append([c, maxf(size.x, size.z) * 0.8])
+const NEON := [Color(1.0, 0.25, 0.65), Color(0.2, 0.95, 1.0), Color(0.7, 0.35, 1.0), Color(1.0, 0.85, 0.25), Color(0.4, 1.0, 0.55)]
+const TOWER_TINTS := [Color(0.35, 0.3, 0.5), Color(0.28, 0.32, 0.45), Color(0.45, 0.32, 0.45), Color(0.3, 0.38, 0.42)]
 
 
-func _build_houses() -> void:
-	_house(Vector2(48, 12), -0.4, Color(1.0, 0.85, 0.75), Color(0.95, 0.4, 0.35))
-	_house(Vector2(62, 34), 0.2, Color(0.85, 0.95, 0.85), Color(0.35, 0.65, 0.7))
-	_house(Vector2(34, 44), 0.6, Color(0.92, 0.88, 1.0), Color(0.9, 0.5, 0.6), Vector3(7, 4, 6))
-	_house(Vector2(0, -150), 0.3, Color(1.0, 0.95, 0.75), Color(0.45, 0.55, 0.9), Vector3(10, 5, 8))
-	_house(Vector2(-30, -175), -0.5, Color(0.85, 0.92, 1.0), Color(0.95, 0.55, 0.3))
-	_house(Vector2(35, -125), 1.2, Color(1.0, 0.88, 0.9), Color(0.45, 0.7, 0.45), Vector3(7, 4, 6))
-	_house(Vector2(190, -120), 0.0, Color(1.0, 0.9, 0.8), Color(0.9, 0.35, 0.35))
-	_house(Vector2(-200, -60), 0.9, Color(0.88, 0.95, 0.88), Color(0.5, 0.5, 0.85))
+func _tower_material() -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+varying flat vec4 tint;
+varying vec3 wpos;
+varying vec3 wnorm;
+float h(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+void vertex() {
+	tint = INSTANCE_CUSTOM;
+	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wnorm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+}
+void fragment() {
+	vec2 f = abs(wnorm.x) > 0.5 ? vec2(wpos.z, wpos.y) : vec2(wpos.x, wpos.y);
+	vec2 cell = floor(f / vec2(2.4, 3.2));
+	vec2 l = fract(f / vec2(2.4, 3.2));
+	float win = step(0.18, l.x) * step(l.x, 0.82) * step(0.28, l.y) * step(l.y, 0.78);
+	float lit = step(0.5, h(cell + tint.a * 97.0));
+	float side = 1.0 - step(0.5, abs(wnorm.y));
+	vec3 wc = mix(vec3(1.0, 0.8, 0.55), vec3(0.65, 0.85, 1.0), step(0.6, h(cell * 1.7 + tint.a)));
+	ALBEDO = pow(tint.rgb, vec3(2.2)) * (1.0 - win * 0.6);
+	EMISSION = pow(wc, vec3(2.2)) * win * lit * side * step(2.0, wpos.y) * 1.3;
+	ROUGHNESS = 0.85;
+}
+"""
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	return m
+
+
+func _build_city() -> void:
+	var towers: Array = []  # [Transform3D, Color custom]
+	var signs := {}         # color index -> Array[Transform3D]
+	for k in range(NEON.size()):
+		signs[k] = [] as Array[Transform3D]
+	var placed: Array = []  # [Vector2, radius]
+	var n := _loop2.size()
+	for ring in [[24.0, 34.0, 8.0, 26.0], [52.0, 78.0, 14.0, 55.0]]:
+		for i in range(0, n, 5):
+			var t := (_loop2[(i + 1) % n] - _loop2[(i - 1 + n) % n]).normalized()
+			var perp := Vector2(-t.y, t.x)
+			for side in [-1.0, 1.0]:
+				var off: float = _rng.randf_range(ring[0], ring[1])
+				var c: Vector2 = _loop2[i] + perp * side * off
+				var w := _rng.randf_range(7.0, 12.0)
+				var d := _rng.randf_range(7.0, 12.0)
+				var r := maxf(w, d) * 0.6
+				if road_distance(Vector3(c.x, 0, c.y)) < ROAD_WIDTH * 0.5 + r + 6.0:
+					continue
+				var ok := true
+				for k in _keepout:
+					if c.distance_to(k[0]) < r + k[1]:
+						ok = false
+						break
+				for p in placed:
+					if ok and c.distance_to(p[0]) < r + p[1] + 2.0:
+						ok = false
+				if not ok:
+					continue
+				placed.append([c, r])
+				var hgt := _rng.randf_range(ring[2], ring[3])
+				var yaw := atan2(t.x, t.y)
+				var basis := Basis(Vector3.UP, yaw)
+				towers.append([Transform3D(basis * Basis.from_scale(Vector3(w, hgt, d)), Vector3(c.x, hgt * 0.5, c.y)),
+					Color(TOWER_TINTS[_rng.randi() % TOWER_TINTS.size()], _rng.randf())])
+				var body := StaticBody3D.new()
+				var cs := CollisionShape3D.new()
+				var shape := BoxShape3D.new()
+				shape.size = Vector3(w, hgt, d)
+				cs.shape = shape
+				body.transform = Transform3D(basis, Vector3(c.x, hgt * 0.5, c.y))
+				body.add_child(cs)
+				add_child(body)
+				# Neon: a vertical sign facing the road and a glowing roof band.
+				# Tower local +x points back toward the road for this side.
+				var ci := _rng.randi() % NEON.size()
+				var sz := _rng.randf_range(-d * 0.35, d * 0.35)
+				var sh := minf(hgt * 0.6, 9.0)
+				var local := Vector3(side * (w * 0.5 + 0.3), minf(hgt - sh * 0.5 - 1.0, 3.0 + sh * 0.5), sz)
+				signs[ci].append(Transform3D(basis * Basis.from_scale(Vector3(0.35, sh, 1.4)), Vector3(c.x, 0, c.y) + basis * local))
+				var ci2 := (ci + 1 + _rng.randi() % (NEON.size() - 1)) % NEON.size()
+				signs[ci2].append(Transform3D(basis * Basis.from_scale(Vector3(w + 0.3, 0.35, d + 0.3)), Vector3(c.x, hgt - 0.6, c.y)))
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	mm.mesh = BoxMesh.new()
+	mm.instance_count = towers.size()
+	for i in range(towers.size()):
+		mm.set_instance_transform(i, towers[i][0])
+		mm.set_instance_custom_data(i, towers[i][1])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.material_override = _tower_material()
+	add_child(mmi)
+	for k in signs.keys():
+		_multimesh(BoxMesh.new(), signs[k], Game.glow(NEON[k], 3.5), false)
+
+
+func _build_lamps() -> void:
+	var poles: Array[Transform3D] = []
+	var heads: Array[Transform3D] = []
+	var n := _loop2.size()
+	for i in range(0, n, 16):
+		var t := (_loop2[(i + 1) % n] - _loop2[(i - 1 + n) % n]).normalized()
+		var perp := Vector2(-t.y, t.x)
+		for side in [-1.0, 1.0]:
+			var c: Vector2 = _loop2[i] + perp * side * (ROAD_WIDTH * 0.5 + 2.6)
+			if road_distance(Vector3(c.x, 0, c.y)) < ROAD_WIDTH * 0.5 + 1.5:
+				continue
+			if Vector2(c.x, c.y).distance_to(START_LINE_2D) < 12.0:
+				continue
+			poles.append(Transform3D(Basis(), Vector3(c.x, 2.5, c.y)))
+			var hc: Vector2 = c - perp * side * 1.0
+			heads.append(Transform3D(Basis(), Vector3(hc.x, 5.0, hc.y)))
+	var pole := CylinderMesh.new()
+	pole.top_radius = 0.1
+	pole.bottom_radius = 0.14
+	pole.height = 5.0
+	pole.radial_segments = 6
+	_multimesh(pole, poles, Game.mat(Color(0.3, 0.3, 0.38)), false)
+	var head := SphereMesh.new()
+	head.radius = 0.45
+	head.height = 0.6
+	head.radial_segments = 10
+	head.rings = 5
+	_multimesh(head, heads, Game.glow(Color(1.0, 0.85, 0.6), 3.0), false)
 
 
 func _build_trees() -> void:
@@ -317,9 +419,9 @@ func _build_trees() -> void:
 	var leaves_b: Array[Transform3D] = []
 	var trunks: Array[Transform3D] = []
 	var tries := 0
-	while trunks.size() < 140 and tries < 4000:
+	while trunks.size() < 60 and tries < 4000:
 		tries += 1
-		var p := Vector2(_rng.randf_range(-300, 300), _rng.randf_range(-420, 160))
+		var p := Vector2(_rng.randf_range(-110, 110), _rng.randf_range(-230, -60))  # infield park
 		if not _clear(p, 3.0):
 			continue
 		var s := _rng.randf_range(0.8, 1.6)
@@ -334,8 +436,8 @@ func _build_trees() -> void:
 	ball.height = 3.6
 	ball.radial_segments = 12
 	ball.rings = 6
-	_multimesh(ball, leaves_a, Game.mat(Color(0.3, 0.68, 0.32)), true)
-	_multimesh(ball, leaves_b, Game.mat(Color(0.42, 0.78, 0.3)), true)
+	_multimesh(ball, leaves_a, Game.mat(Color(0.25, 0.5, 0.4)), true)
+	_multimesh(ball, leaves_b, Game.mat(Color(0.3, 0.45, 0.55)), true)
 	var trunk := CylinderMesh.new()
 	trunk.top_radius = 0.22
 	trunk.bottom_radius = 0.3
