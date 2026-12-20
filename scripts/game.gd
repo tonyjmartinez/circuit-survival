@@ -157,7 +157,13 @@ func reset_progress() -> void:
 
 # --- Look helpers ------------------------------------------------------------
 
-func mat(c: Color, rough := 0.85, metal := 0.0) -> StandardMaterial3D:
+# Materials are cached by their parameters so identical looks share one
+# material (fewer state changes). Never mutate a returned material: call
+# .duplicate() first if you need to animate it.
+var _mats := {}
+
+
+func _new_mat(c: Color, rough: float, metal: float) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = c
 	m.roughness = rough
@@ -167,20 +173,126 @@ func mat(c: Color, rough := 0.85, metal := 0.0) -> StandardMaterial3D:
 	return m
 
 
+func mat(c: Color, rough := 0.85, metal := 0.0) -> StandardMaterial3D:
+	var key := "m%s|%s|%s" % [c, rough, metal]
+	if not _mats.has(key):
+		_mats[key] = _new_mat(c, rough, metal)
+	return _mats[key]
+
+
 func glow(c: Color, energy := 1.5, alpha := 1.0) -> StandardMaterial3D:
-	var m := mat(Color(c.r, c.g, c.b, alpha), 0.6)
-	m.emission_enabled = true
-	m.emission = c
-	m.emission_energy_multiplier = energy
-	return m
+	var key := "g%s|%s|%s" % [c, energy, alpha]
+	if not _mats.has(key):
+		var m := _new_mat(Color(c.r, c.g, c.b, alpha), 0.6, 0.0)
+		m.emission_enabled = true
+		m.emission = c
+		m.emission_energy_multiplier = energy
+		_mats[key] = m
+	return _mats[key]
 
 
 func flat(c: Color) -> StandardMaterial3D:
-	var m := mat(c)
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	if c.a < 1.0:
-		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var key := "f%s" % c
+	if not _mats.has(key):
+		var m := _new_mat(c, 0.85, 0.0)
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		if c.a < 1.0:
+			m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_mats[key] = m
+	return _mats[key]
+
+
+## Merge every MeshInstance3D under `root` into one mesh (one surface per
+## material) to cut draw calls. Use for things that never move relative to
+## `root`. Nodes with meta "no_bake" are left alone.
+func bake(root: Node3D) -> MeshInstance3D:
+	if DisplayServer.get_name() == "headless":
+		return null  # dummy renderer has no mesh data; baking is visual only
+	var groups := {}
+	var inv := root.global_transform.affine_inverse()
+	for mi in root.find_children("*", "MeshInstance3D", true, false):
+		if not is_instance_valid(mi) or mi.mesh == null or mi.material_override == null or not mi.visible:
+			continue
+		if mi.get_meta("no_bake", false) or mi.get_child_count() > 0:
+			continue
+		var m: Material = mi.material_override
+		if not groups.has(m):
+			var st := SurfaceTool.new()
+			st.begin(Mesh.PRIMITIVE_TRIANGLES)
+			groups[m] = st
+		groups[m].append_from(mi.mesh, 0, inv * mi.global_transform)
+		mi.get_parent().remove_child(mi)
+		mi.free()
+	var am := ArrayMesh.new()
+	for m in groups:
+		groups[m].commit(am)
+		am.surface_set_material(am.get_surface_count() - 1, m)
+	var out := MeshInstance3D.new()
+	out.mesh = am
+	out.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(out)
+	return out
+
+
+# --- Fake lights: additive glow pools on the ground (no real light cost) -------
+
+var _pool_shader: Shader
+var _blob_shader: Shader
+
+
+func pool_material(c: Color, cone := false) -> ShaderMaterial:
+	if _pool_shader == null:
+		_pool_shader = Shader.new()
+		_pool_shader.code = """
+shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
+uniform vec4 tint : source_color = vec4(1.0);
+uniform float cone = 0.0;
+void fragment() {
+	vec2 d = UV * 2.0 - 1.0;
+	float a;
+	if (cone > 0.5) {
+		float along = 1.0 - UV.y;  // 0 at the car, 1 far ahead
+		float w = mix(0.3, 1.0, along);
+		a = (1.0 - smoothstep(0.2, 1.0, abs(d.x) / w)) * pow(1.0 - along, 1.3) * smoothstep(0.0, 0.12, along);
+	} else {
+		a = pow(clamp(1.0 - length(d), 0.0, 1.0), 1.8);
+	}
+	ALBEDO = tint.rgb * a * tint.a;
+}
+"""
+	var m := ShaderMaterial.new()
+	m.shader = _pool_shader
+	m.set_shader_parameter("tint", c)
+	m.set_shader_parameter("cone", 1.0 if cone else 0.0)
 	return m
+
+
+func blob_material(strength := 0.55) -> ShaderMaterial:
+	if _blob_shader == null:
+		_blob_shader = Shader.new()
+		_blob_shader.code = """
+shader_type spatial;
+render_mode unshaded, depth_draw_never, cull_disabled, shadows_disabled;
+uniform float strength = 0.55;
+void fragment() {
+	float r = length(UV * 2.0 - 1.0);
+	ALBEDO = vec3(0.0);
+	ALPHA = strength * (1.0 - smoothstep(0.35, 1.0, r));
+}
+"""
+	var m := ShaderMaterial.new()
+	m.shader = _blob_shader
+	m.set_shader_parameter("strength", strength)
+	return m
+
+
+func ground_quad(parent: Node, size: Vector2, pos: Vector3, material: Material) -> MeshInstance3D:
+	var pm := PlaneMesh.new()
+	pm.size = size
+	var mi := _add_mesh(parent, pm, pos, material, false)
+	mi.set_meta("no_bake", true)
+	return mi
 
 
 func _add_mesh(parent: Node, mesh: Mesh, pos: Vector3, material: Material, shadow: bool) -> MeshInstance3D:

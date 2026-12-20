@@ -47,6 +47,8 @@ var grip_mult := 1.0
 var nitro := 1.0
 var _boost_cap := 1.4
 var _smoke_mat: StandardMaterial3D
+var _ground_fx: Node3D
+var _glow_mat: ShaderMaterial
 var offroad := false
 var world: Node  # for road_distance / AI path
 
@@ -75,8 +77,9 @@ var _skids: MultiMesh
 var _skid_i := 0
 var _skid_timer := 0.0
 var _audio: AudioStreamPlayer
-var _audio_pb: AudioStreamGeneratorPlayback
-var _phase := 0.0
+var _road_idx := -1
+var _road_tick := 0
+var _screech: AudioStreamPlayer
 
 
 func _ready() -> void:
@@ -97,7 +100,14 @@ func _build_visuals() -> void:
 	# Low, wide wedge sports car. Glow is kept to thin strips (lights + skirt line).
 	_pivot = Node3D.new()
 	add_child(_pivot)
-	var paint := Game.mat(body_color, 0.28, 0.35)
+	# Paint carries a faint self-lit sheen + rim so cars pop without real lights.
+	var paint: StandardMaterial3D = Game.mat(body_color, 0.28, 0.35).duplicate()
+	paint.emission_enabled = true
+	paint.emission = body_color
+	paint.emission_energy_multiplier = 0.3
+	paint.rim_enabled = true
+	paint.rim = 0.6
+	paint.rim_tint = 0.6
 	var dark := Game.mat(Color(0.07, 0.07, 0.09), 0.5)
 	var glass := Game.mat(Color(0.08, 0.1, 0.16), 0.08, 0.6)
 	var tyre := Game.mat(Color(0.1, 0.1, 0.12), 0.9)
@@ -121,27 +131,21 @@ func _build_visuals() -> void:
 	var lamp := Game.glow(Color(0.85, 0.95, 1.0), 1.8)
 	for x in [-0.62, 0.62]:
 		Game.box(_pivot, Vector3(0.55, 0.07, 0.06), Vector3(x, 0.66, -2.21), lamp)
-	_tail_mat = Game.glow(Color(1, 0.15, 0.2), 1.0)
+	_tail_mat = Game.glow(Color(1, 0.15, 0.2), 1.0).duplicate()  # animated per car
 	Game.box(_pivot, Vector3(1.8, 0.08, 0.05), Vector3(0, 0.72, 2.21), _tail_mat)
 	var accent := Game.glow(body_color.lightened(0.35), 0.9)
 	for x in [-1.04, 1.04]:
 		Game.box(_pivot, Vector3(0.04, 0.05, 2.9), Vector3(x, 0.36, 0), accent)
-	# Underglow (every car) + headlights (player only).
-	var under := OmniLight3D.new()
-	under.light_color = body_color.lightened(0.2)
-	under.omni_range = 4.0
-	under.light_energy = 1.8
-	under.position = Vector3(0, 0.25, 0)
-	add_child(under)
+	# Fake lights (no real light cost): blob shadow + underglow pool on every
+	# car, a headlight pool ahead of the player. Kept on the ground each frame.
+	_ground_fx = Node3D.new()
+	_ground_fx.top_level = true
+	add_child(_ground_fx)
+	Game.ground_quad(_ground_fx, Vector2(2.8, 5.2), Vector3(0, 0.04, 0), Game.blob_material(0.6))
+	_glow_mat = Game.pool_material(Color(body_color, 0.3))
+	Game.ground_quad(_ground_fx, Vector2(5.0, 7.0), Vector3(0, 0.05, 0), _glow_mat)
 	if is_player:
-		var head := SpotLight3D.new()
-		head.light_color = Color(0.95, 0.97, 1.0)
-		head.spot_range = 45.0
-		head.spot_angle = 32.0
-		head.light_energy = 4.0
-		head.position = Vector3(0, 0.7, -2.3)
-		head.rotation_degrees = Vector3(-6, 0, 0)
-		add_child(head)
+		Game.ground_quad(_ground_fx, Vector2(9.0, 24.0), Vector3(0, 0.06, -14.0), Game.pool_material(Color(0.95, 0.97, 1.0, 0.3), true))
 	# Low-profile wheels with silver spokes.
 	for x in [-0.98, 0.98]:
 		for z in [-1.35, 1.35]:
@@ -160,6 +164,13 @@ func _build_visuals() -> void:
 			_all_wheels.append(spin)
 			if z < 0.0:
 				_front_wheels.append(steer_pivot)
+	# Merge the parts: ~35 body pieces + 5 per wheel -> a handful of draw calls.
+	# Wheels first (they spin), then mark them so the body bake leaves them be.
+	for w in _all_wheels:
+		var wm := Game.bake(w)
+		if wm:
+			wm.set_meta("no_bake", true)
+	Game.bake(_pivot)
 
 
 ## Garage levels (0-3 each) -> stats. Engine: top speed + acceleration,
@@ -199,7 +210,7 @@ func _build_fx() -> void:
 	puff.radial_segments = 8
 	puff.rings = 4
 	_smoke.mesh = puff
-	_smoke_mat = Game.mat(Color(1, 1, 1, 0.75))
+	_smoke_mat = Game.mat(Color(1, 1, 1, 0.75)).duplicate()  # recoloured per car
 	_smoke.material_override = _smoke_mat
 	add_child(_smoke)
 
@@ -223,32 +234,76 @@ func _build_fx() -> void:
 	add_child(mmi)
 
 
+static var _engine_wav: AudioStreamWAV
+static var _screech_wav: AudioStreamWAV
+const ENGINE_BASE_HZ := 105.0  # 22050 / 105 = 210 samples per cycle -> seamless loop
+
+
+static func _loop_wav(buf: PackedFloat32Array) -> AudioStreamWAV:
+	var bytes := PackedByteArray()
+	bytes.resize(buf.size() * 2)
+	for i in range(buf.size()):
+		bytes.encode_s16(i * 2, int(clampf(buf[i], -1.0, 1.0) * 32000.0))
+	var w := AudioStreamWAV.new()
+	w.format = AudioStreamWAV.FORMAT_16_BITS
+	w.mix_rate = 22050
+	w.data = bytes
+	w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	w.loop_end = buf.size()
+	return w
+
+
 func _build_audio() -> void:
-	var gen := AudioStreamGenerator.new()
-	gen.mix_rate = 22050.0
-	gen.buffer_length = 0.12
+	# Pre-rendered loops pitched by speed: no per-sample script work at runtime
+	# (the old generator cost ~22k GDScript iterations/s per car, brutal on web).
+	if _engine_wav == null:
+		var e := PackedFloat32Array()
+		e.resize(210 * 40)
+		for i in range(e.size()):
+			var ph := fmod(i / 210.0, 1.0)
+			e[i] = (sin(ph * TAU) * 0.6 + (ph * 2.0 - 1.0) * 0.25) * 0.9
+		_engine_wav = _loop_wav(e)
+		var n := PackedFloat32Array()
+		n.resize(11025)
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 7
+		for i in range(n.size()):
+			n[i] = rng.randf_range(-1.0, 1.0) * 0.5
+		_screech_wav = _loop_wav(n)
 	_audio = AudioStreamPlayer.new()
-	_audio.stream = gen
-	_audio.volume_db = -14.0
-	_audio.playback_type = AudioServer.PLAYBACK_TYPE_STREAM  # generators can't be web samples
+	_screech = AudioStreamPlayer.new()
+	_audio.stream = _engine_wav
+	_screech.stream = _screech_wav
+	_audio.volume_db = -80.0
+	_screech.volume_db = -80.0
 	add_child(_audio)
+	add_child(_screech)
 	_audio.play()
-	_audio_pb = _audio.get_stream_playback()
+	_screech.play()
+
+
+func _sync_ground_fx() -> void:
+	# Top-level so it ignores body pitch/roll; follow the car every frame,
+	# even while parked/frozen (physics-side visuals don't run then).
+	var gy := global_position.y if _on_ramp else 0.0
+	_ground_fx.global_transform = Transform3D(Basis(Vector3.UP, rotation.y), Vector3(global_position.x, gy, global_position.z))
+	var lift := global_position.y - gy
+	_ground_fx.visible = lift < 4.0
+	if _ground_fx.visible:
+		var k := clampf(1.0 - lift / 4.0, 0.0, 1.0)
+		_ground_fx.scale = Vector3(0.6 + 0.4 * k, 1.0, 0.6 + 0.4 * k)
 
 
 func _process(_dt: float) -> void:
-	if _audio_pb == null:
+	if _ground_fx:
+		_sync_ground_fx()
+	if _audio == null:
 		return
-	var n := _audio_pb.get_frames_available()
 	var speed := absf(forward_speed)
 	var freq := 55.0 + speed * 4.2 + (18.0 if driver_active and Game.is_gas() else 0.0)
-	var vol := 0.0 if not driver_active else 0.22
-	var screech := 0.12 if sliding else 0.0
-	for i in range(n):
-		_phase = fmod(_phase + freq / 22050.0, 1.0)
-		var saw := _phase * 2.0 - 1.0
-		var s := (sin(_phase * TAU) * 0.6 + saw * 0.25) * vol + randf_range(-1.0, 1.0) * screech
-		_audio_pb.push_frame(Vector2(s, s))
+	_audio.pitch_scale = freq / ENGINE_BASE_HZ
+	_audio.volume_db = -80.0 if not driver_active else -27.0
+	_screech.volume_db = -36.0 if sliding and driver_active else -80.0
 
 
 # --- Ground height from ramps -----------------------------------------------
@@ -372,7 +427,12 @@ func _physics_process(dt: float) -> void:
 	var grounded := is_on_floor() or _on_ramp
 
 	if world != null:
-		offroad = world.road_distance(global_position) > 8.6
+		_road_tick += 1
+		if _road_tick % 60 == 0:
+			_road_idx = -1  # periodic full resync (cheap once a second)
+		var rd: Array = world.road_distance_near(global_position, _road_idx)
+		_road_idx = rd[1]
+		offroad = rd[0] > 8.6
 	var vmax := top_speed * (OFFROAD_FACTOR if offroad else 1.0)
 	if boost_time > 0.0:
 		boost_time -= dt

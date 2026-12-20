@@ -34,13 +34,15 @@ Each mechanic gets a step in `tests/autopilot_test.gd` (or a new test there).
 - [x] Procedural engine hum + tyre screech (player car)
 - [x] Sound effects (countdown, GO, boost, turbo, landing, crash, build pop, chime, boing, fanfare, hop in/out) + night-drive music loop, all synthesised (M toggles music)
 - [x] Works on web (desktop) and Android landscape
+- [x] Performance pass: no real-time shadows or dynamic lights (blob shadows + additive light pools), cars/props merged per material, cached materials, pre-rendered engine loop, windowed track lookups -> draw calls 286 -> ~90, frame time about halved (more on lower tiers)
+- [x] Graphics tiers with 1080p render cap + auto-downgrade, Q to cycle
 - [ ] First-time onboarding beyond the hints
 - [ ] Simple title/pause menu with reset progress (beyond F9)
 
 ## Shipping
 - [x] Public web build on Cloudflare (`circuit-survival.ajosephmartinez.workers.dev`)
 - [x] Debug APK build
-- [x] One-command verify script (parse, autopilot loop, web + Android export, web smoke, screenshots)
+- [x] One-command verify script (parse, autopilot loop, perf draw-call budget, web + Android export, web smoke, screenshots); `quick` mode for fast loops
 - [ ] Release-signed APK with a persistent keystore (needs Tony: keep a key safe)
 - [ ] Worker serving `main` after merge (needs Tony: merge, then set `GIT_REF=main`)
 - [ ] Real-device pass on a phone + tablet (needs Tony)

@@ -2,7 +2,8 @@
 # One-shot verification: script parse, autopilot gameplay test, web + Android
 # export, a headless-browser smoke of the web build, and staged native
 # screenshots in build/shots/. Prints a summary.
-# Usage: GODOT=/path/to/godot4.3 tools/verify.sh
+# Usage: GODOT=/path/to/godot4.3 tools/verify.sh [quick]
+#   quick = parse + autopilot only (~3 min) for fast iteration loops.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 GODOT="${GODOT:-godot}"
@@ -37,8 +38,23 @@ screenshots() { # native GL render of staged scenes (catches shader errors); nee
   ! grep -qE "SCRIPT ERROR|SHADER ERROR" "$LOG/shots.raw" && test -s build/shots/race_start.png
 }
 
+perf() { # draw-call budget on the full built-up track (guards against perf regressions)
+  command -v xvfb-run >/dev/null || { echo "xvfb-run missing, skipped"; return 0; }
+  timeout 240 xvfb-run -a -s "-screen 0 1280x720x24" "$GODOT" --rendering-driver opengl3 --resolution 1280x720 \
+    res://tests/bench.tscn 2>&1 | tee "$LOG/perf.raw" | grep BENCH
+  local d; d=$(grep -oE "draws [0-9]+" "$LOG/perf.raw" | awk '{print $2}')
+  [[ -n "$d" && "$d" -le 150 ]]
+}
+
 step parse parse_check
 step autopilot autopilot
+if [[ "${1:-}" == "quick" ]]; then
+  echo "---- verify summary (quick) ----"
+  for i in "${!NAMES[@]}"; do printf '%-15s %s\n' "${NAMES[$i]}" "${RESULTS[$i]}"; done
+  [[ $FAILED == 0 ]] && echo "ALL PASS" || echo "FAILURES (logs in $LOG/)"
+  exit $FAILED
+fi
+step perf perf
 step web_export web_export
 step android_export android_export
 step web_smoke web_smoke

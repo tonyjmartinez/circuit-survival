@@ -97,6 +97,14 @@ func road_distance(p: Vector3) -> float:
 	return sqrt(best)
 
 
+## Cheap per-frame version: searches a window around `hint` (a loop index the
+## caller keeps) and returns [distance, new_hint]. Full scan when hint < 0.
+func road_distance_near(p: Vector3, hint: int) -> Array:
+	var i := nearest_index(p, hint, 24) if hint >= 0 else nearest_index(p)
+	var q := Vector2(p.x, p.z)
+	return [q.distance_to(_loop2[i]), i]
+
+
 func _clear(c: Vector2, r: float) -> bool:
 	if road_distance(Vector3(c.x, 0, c.y)) < r + ROAD_WIDTH * 0.5 + 5.0:
 		return false
@@ -265,6 +273,8 @@ func _build_start() -> void:
 		Game.sphere(self, 0.45, Vector3(x, 3.4, -26.0), Game.glow(flag_cols[i % 5], 2.2), false, 1.3)
 	for x in [-21.0, -7.0, 7.0, 39.0]:
 		Game.cylinder(self, 0.08, 0.08, 4.0, Vector3(x, 2.0, -26.0), white, true)
+	Game.bake(s)
+	Game.bake(stand)
 	_keepout.append([Vector2(-35, -56), 16.0])
 
 
@@ -412,6 +422,13 @@ func _build_lamps() -> void:
 	head.radial_segments = 10
 	head.rings = 5
 	_multimesh(head, heads, Game.glow(Color(1.0, 0.85, 0.6), 3.0), false)
+	# Fake light pools under every lamp: one draw call, zero lights.
+	var pools: Array[Transform3D] = []
+	for h in heads:
+		pools.append(Transform3D(Basis(), Vector3(h.origin.x, 0.05, h.origin.z)))
+	var quad := PlaneMesh.new()
+	quad.size = Vector2(13, 13)
+	_multimesh(quad, pools, Game.pool_material(Color(1.0, 0.8, 0.55, 0.35)), false)
 
 
 func _build_trees() -> void:

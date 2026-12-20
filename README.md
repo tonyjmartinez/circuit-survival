@@ -36,8 +36,16 @@ GODOT=/path/to/godot tools/build.sh all   # web -> dist/web, apk -> build/androi
 ```
 Full verification (parse, autopilot loop, web + Android export, browser smoke):
 ```
-GODOT=/path/to/godot tools/verify.sh
+GODOT=/path/to/godot tools/verify.sh         # everything incl. perf budget
+GODOT=/path/to/godot tools/verify.sh quick   # parse + autopilot only, for fast loops
 ```
+Performance bench (full track, AI drives; prints ms/frame + draw calls):
+```
+xvfb-run godot --rendering-driver opengl3 res://tests/bench.tscn -- q=2   # q=0..3 tier
+```
+Graphics tiers (Q in game cycles them): ULTRA (desktop: MSAA 2x), HIGH (web),
+MEDIUM (mobile, 0.78 render scale), LOW (0.6 scale, no glow). 3D is capped at
+~1080p worth of pixels and drops a tier automatically if fps stays under 50.
 Autopilot gameplay test alone (races the rivals, builds, jumps, hops out/in):
 ```
 godot --headless --fixed-fps 60 res://tests/autopilot_test.tscn

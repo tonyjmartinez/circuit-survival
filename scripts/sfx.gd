@@ -60,7 +60,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _process(_dt: float) -> void:
 	if _music_pos < _music_len:
-		var end := mini(_music_pos + 12000, _music_len)
+		var end := mini(_music_pos + 4000, _music_len)
 		_render_music(_music_pos, end)
 		_music_pos = end
 		if _music_pos >= _music_len:

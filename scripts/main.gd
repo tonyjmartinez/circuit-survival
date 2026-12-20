@@ -64,6 +64,7 @@ var speed_label: Label
 
 
 func _ready() -> void:
+	Quality.changed.connect(func(_l: int, n: String) -> void: toast("Graphics: " + n, 1.5))
 	_build_environment()
 	world = WorldScript.new()
 	add_child(world)
@@ -167,10 +168,9 @@ func _build_environment() -> void:
 	moon.light_color = Color(0.6, 0.65, 1.0)
 	moon.light_energy = 0.45
 	moon.rotation_degrees = Vector3(-55, 35, 0)
-	moon.shadow_enabled = true
-	moon.shadow_opacity = 0.6
-	moon.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	moon.directional_shadow_max_distance = 100.0
+	# No real-time shadows: cars carry blob shadows and the night scene reads
+	# through neon and fake light pools instead (huge win on web/mobile).
+	moon.shadow_enabled = false
 	add_child(moon)
 
 
@@ -210,12 +210,7 @@ func _build_home() -> void:
 	_static_box(home, Vector3(14, 5, 8), Vector3(0, 2.5, 0))
 	Game.box(home, Vector3(14.3, 0.15, 0.15), Vector3(0, 5.05, -4.1), Game.glow(Color(1.0, 0.35, 0.7), 3.0))
 	Game.box(home, Vector3(6.4, 0.12, 0.12), Vector3(-2.5, 3.7, -4.15), Game.glow(Color(0.3, 1.0, 1.0), 3.0))
-	var porch := OmniLight3D.new()
-	porch.light_color = Color(1.0, 0.75, 0.55)
-	porch.omni_range = 18.0
-	porch.light_energy = 1.6
-	porch.position = Vector3(0, 4.0, -7.0)
-	home.add_child(porch)
+	Game.bake(home)
 	# Bushes with flowers along the front of the house
 	var flower_cols := [Game.PINK, Game.YELLOW, Color(1, 1, 1), Game.PURPLE]
 	for i in range(18):
@@ -372,6 +367,8 @@ void fragment() {
 			var m := ShaderMaterial.new()
 			m.shader = sh
 			mi2.material_override = m
+	if not ghost:
+		Game.bake(root)
 	return root
 
 
