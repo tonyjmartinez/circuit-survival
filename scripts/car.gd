@@ -77,7 +77,10 @@ var _skids: MultiMesh
 var _skid_i := 0
 var _skid_timer := 0.0
 var _audio: AudioStreamPlayer
+static var _paint_shader: Shader
 var _road_idx := -1
+var _sparks: CPUParticles3D
+var _spark_t := 0.0
 var _engine_load := 0.0
 var _road_tick := 0
 var _screech: AudioStreamPlayer
@@ -102,13 +105,26 @@ func _build_visuals() -> void:
 	_pivot = Node3D.new()
 	add_child(_pivot)
 	# Paint carries a faint self-lit sheen + rim so cars pop without real lights.
-	var paint: StandardMaterial3D = Game.mat(body_color, 0.28, 0.35).duplicate()
-	paint.emission_enabled = true
-	paint.emission = body_color
-	paint.emission_energy_multiplier = 0.3
-	paint.rim_enabled = true
-	paint.rim = 0.6
-	paint.rim_tint = 0.6
+	# Car paint: glossy base + a faked neon-city reflection (pink horizon on
+	# the flanks, deep blue sky on top) so cars pop without real reflections.
+	if _paint_shader == null:
+		_paint_shader = Shader.new()
+		_paint_shader.code = """
+shader_type spatial;
+uniform vec4 paint : source_color = vec4(1.0);
+void fragment() {
+	vec3 wn = (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz;
+	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.5);
+	vec3 env = mix(vec3(0.95, 0.22, 0.65), vec3(0.12, 0.3, 0.95), clamp(wn.y * 1.6 + 0.35, 0.0, 1.0));
+	ALBEDO = paint.rgb;
+	METALLIC = 0.3;
+	ROUGHNESS = 0.25;
+	EMISSION = paint.rgb * 0.3 + env * fres * 0.45 + vec3(0.55, 0.65, 1.0) * pow(clamp(wn.y, 0.0, 1.0), 6.0) * 0.12;
+}
+"""
+	var paint := ShaderMaterial.new()
+	paint.shader = _paint_shader
+	paint.set_shader_parameter("paint", body_color)
 	var dark := Game.mat(Color(0.07, 0.07, 0.09), 0.5)
 	var glass := Game.mat(Color(0.08, 0.1, 0.16), 0.08, 0.6)
 	var tyre := Game.mat(Color(0.1, 0.1, 0.12), 0.9)
@@ -214,6 +230,24 @@ func _build_fx() -> void:
 	_smoke_mat = Game.mat(Color(1, 1, 1, 0.75)).duplicate()  # recoloured per car
 	_smoke.material_override = _smoke_mat
 	add_child(_smoke)
+	# Sparks: bursts on hard hits, a steady shower once a drift is charged.
+	_sparks = CPUParticles3D.new()
+	_sparks.amount = 24
+	_sparks.lifetime = 0.35
+	_sparks.emitting = false
+	_sparks.local_coords = false
+	_sparks.position = Vector3(0, 0.25, 2.2)
+	_sparks.direction = Vector3(0, 0.6, 1)
+	_sparks.spread = 55.0
+	_sparks.initial_velocity_min = 5.0
+	_sparks.initial_velocity_max = 11.0
+	_sparks.gravity = Vector3(0, -22, 0)
+	var spark := BoxMesh.new()
+	spark.size = Vector3(0.05, 0.05, 0.3)
+	_sparks.mesh = spark
+	_sparks.particle_flag_align_y = false
+	_sparks.material_override = Game.glow(Color(1.0, 0.75, 0.3), 4.0)
+	add_child(_sparks)
 
 	_flame = Game.cylinder(self, 0.0, 0.28, 1.0, Vector3(0, 0.45, 2.85), Game.glow(Color(1.0, 0.6, 0.2), 3.0, 0.9))
 	_flame.rotation.x = -PI / 2
@@ -544,11 +578,13 @@ func _physics_process(dt: float) -> void:
 			if n.length() > 0.1:
 				velocity += n.normalized() * 0.6
 			_crash_cooldown = 0.6
+			_spark_t = 0.12
 			crashed.emit((pre - post) * 0.35)
 		elif pre - post > 7.0:
 			if n.length() > 0.1:
 				velocity += n.normalized() * minf(pre - post, 10.0) * 0.15
 			_crash_cooldown = 0.5
+			_spark_t = 0.25
 			crashed.emit(pre - post)
 
 	# Air time
@@ -587,6 +623,8 @@ func _update_visuals(dt: float, f: float, lat_acc: float, long_acc: float, braki
 	for s in _all_wheels:
 		s.rotation.x = -_wheel_spin
 	_smoke.emitting = sliding or (boost_time > 0.0 and absf(f) > 5.0)
+	_spark_t = maxf(0.0, _spark_t - dt)
+	_sparks.emitting = _spark_t > 0.0 or (sliding and drift_charge > 1.0 and absf(f) > 10.0)
 	# Drift smoke shows the charge: white -> cyan (boost ready) -> pink (max).
 	var sc := Color(1, 1, 1, 0.75)
 	if drift_charge >= 1.4:

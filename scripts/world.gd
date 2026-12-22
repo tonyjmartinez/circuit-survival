@@ -24,6 +24,7 @@ var _loop2 := PackedVector2Array()
 var _rng := RandomNumberGenerator.new()
 var _keepout: Array = []  # [Vector2 center, radius]
 var corner_signs := 0
+var beacons := 0
 
 
 func _ready() -> void:
@@ -157,8 +158,11 @@ void fragment() {
 	vec3 pave = vec3(0.55, 0.5, 0.56) * (1.0 - 0.1 * step(0.47, max(tile.x, tile.y)));
 	float drive = (1.0 - step(5.0, abs(p.x))) * step(-34.0, p.y) * (1.0 - step(-10.0, p.y));
 	col = mix(col, pave, max(yard, drive));
-	ALBEDO = pow(col, vec3(2.2));
-	ROUGHNESS = 1.0;
+	float wet = smoothstep(0.55, 0.8, noise(p * 0.05));
+	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
+	ALBEDO = pow(col, vec3(2.2)) * (1.0 - wet * 0.3);
+	EMISSION = pow(vec3(0.6, 0.15, 0.55), vec3(2.2)) * fres * (0.05 + 0.25 * wet);
+	ROUGHNESS = mix(1.0, 0.25, wet);
 }
 """
 	var m := ShaderMaterial.new()
@@ -184,10 +188,18 @@ func _build_road() -> void:
 	var sh := Shader.new()
 	sh.code = """
 shader_type spatial;
-render_mode cull_disabled, specular_disabled;
+render_mode cull_disabled, specular_schlick_ggx;
+varying vec3 wpos;
+float hash(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+float noise(vec2 p) {
+	vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+void vertex() { wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
 void fragment() {
 	float u = abs(UV.x - 0.5);
-	vec3 col = vec3(0.3, 0.3, 0.4);
+	float grain = noise(wpos.xz * 1.7) * 0.5 + noise(wpos.xz * 0.23) * 0.5;
+	vec3 col = mix(vec3(0.17, 0.17, 0.24), vec3(0.24, 0.24, 0.32), grain);
 	float edge = step(0.41, u) * (1.0 - step(0.43, u));
 	float center = (1.0 - step(0.008, u)) * step(fract(UV.y * 2.5), 0.5);
 	float curb = step(0.44, u);
@@ -195,9 +207,19 @@ void fragment() {
 	col = mix(col, vec3(0.4, 1.0, 1.0), edge);
 	col = mix(col, vec3(1.0, 0.85, 0.3), center);
 	col = mix(col, cc, curb);
-	ALBEDO = pow(col, vec3(2.2));
+	// Rain-wet asphalt: puddles + a view-angle sheen tinted like the neon sky.
+	float puddle = smoothstep(0.5, 0.72, noise(wpos.xz * 0.07) * 0.75 + noise(wpos.xz * 0.4) * 0.25);
+	float asphalt = 1.0 - max(curb, max(edge, center));
+	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 2.0);
+	// Streaky vertical-ish smears like neon reflected in wet tarmac.
+	float smear = noise(vec2(wpos.x * 0.9, wpos.z * 0.12)) * noise(vec2(wpos.x * 0.12, wpos.z * 0.9));
+	vec3 refl = mix(vec3(0.75, 0.15, 0.6), vec3(0.15, 0.7, 1.0), noise(wpos.xz * 0.015));
+	ALBEDO = pow(col, vec3(2.2)) * (1.0 - puddle * 0.45 * asphalt);
 	EMISSION = pow(vec3(0.4, 1.0, 1.0), vec3(2.2)) * edge * 1.6 + pow(vec3(1.0, 0.85, 0.3), vec3(2.2)) * center * 1.2 + pow(cc, vec3(2.2)) * curb * 0.35;
-	ROUGHNESS = 0.9;
+	EMISSION += pow(refl, vec3(2.2)) * fres * asphalt * (0.1 + puddle * (0.5 + 1.6 * smear));
+	ROUGHNESS = mix(0.85, 0.12, puddle * asphalt);
+	METALLIC = 0.0;
+	SPECULAR = 0.5 + 0.4 * puddle;
 }
 """
 	var m := ShaderMaterial.new()
@@ -330,12 +352,29 @@ void fragment() {
 	vec2 cell = floor(f / vec2(2.4, 3.2));
 	vec2 l = fract(f / vec2(2.4, 3.2));
 	float win = step(0.18, l.x) * step(l.x, 0.82) * step(0.28, l.y) * step(l.y, 0.78);
-	float lit = step(0.5, h(cell + tint.a * 97.0));
+	float seed = h(cell + tint.a * 97.0);
+	float lit = step(0.5, seed);
+	// A few windows switch on/off now and then so the city feels alive.
+	lit = abs(lit - step(0.985, h(cell * 0.37 + floor(TIME * 0.25 + seed * 7.0))));
 	float side = 1.0 - step(0.5, abs(wnorm.y));
-	vec3 wc = mix(vec3(1.0, 0.8, 0.55), vec3(0.65, 0.85, 1.0), step(0.6, h(cell * 1.7 + tint.a)));
-	ALBEDO = pow(tint.rgb, vec3(2.2)) * (1.0 - win * 0.6);
-	EMISSION = pow(wc, vec3(2.2)) * win * lit * side * step(2.0, wpos.y) * 1.3;
-	ROUGHNESS = 0.85;
+	float y = wpos.y;
+	vec3 wc = mix(vec3(1.0, 0.78, 0.5), vec3(0.6, 0.82, 1.0), step(0.6, h(cell * 1.7 + tint.a)));
+	wc = mix(wc, vec3(1.0, 0.45, 0.75), step(0.93, h(cell * 2.3 + tint.a)));  // the odd pink room
+	// Facade: vertical panel seams, darker toward the top.
+	float seam = step(0.96, fract(f.x / 4.8));
+	vec3 base = pow(tint.rgb, vec3(2.2)) * mix(1.15, 0.55, smoothstep(0.0, 70.0, y)) * (1.0 - seam * 0.35);
+	// Street-level shopfronts: glowing glass with mullions under a neon awning line.
+	float shopzone = 1.0 - step(3.6, y);
+	float bay = fract(f.x / 5.0);
+	float glass = step(0.08, bay) * step(bay, 0.92) * step(0.35, y) * (1.0 - step(2.7, y));
+	float awning = step(3.0, y) * (1.0 - step(3.35, y));
+	vec3 shopc = 0.5 + 0.5 * cos(6.2832 * (h(vec2(floor(f.x / 5.0), tint.a * 31.0)) + vec3(0.0, 0.33, 0.67)));
+	shopc = mix(shopc, vec3(1.0, 0.85, 0.65), 0.55);  // mostly warm shop light, a hint of colour
+	ALBEDO = base * (1.0 - win * 0.6 * (1.0 - shopzone));
+	vec3 e = pow(wc, vec3(2.2)) * win * lit * step(4.0, y) * 1.3;
+	e += pow(shopc, vec3(2.2)) * glass * 0.45 * step(0.3, h(vec2(floor(f.x / 5.0), tint.a))) + pow(shopc, vec3(2.2)) * awning * 1.6;
+	EMISSION = e * side;
+	ROUGHNESS = 0.7;
 }
 """
 	var m := ShaderMaterial.new()
@@ -409,6 +448,33 @@ func _build_city() -> void:
 	add_child(mmi)
 	for k in signs.keys():
 		_multimesh(BoxMesh.new(), signs[k], Game.glow(NEON[k], 3.5), false)
+	# Blinking red aircraft beacons on the tall towers (one draw call).
+	var tops: Array[Transform3D] = []
+	for tw in towers:
+		var xf: Transform3D = tw[0]
+		var hgt2: float = xf.basis.get_scale().y
+		if hgt2 > 28.0:
+			tops.append(Transform3D(Basis(), xf.origin + Vector3(0, hgt2 * 0.5 + 0.5, 0)))
+	var bead := SphereMesh.new()
+	bead.radius = 0.45
+	bead.height = 0.9
+	bead.radial_segments = 8
+	bead.rings = 4
+	var bsh := Shader.new()
+	bsh.code = """
+shader_type spatial;
+render_mode unshaded, fog_disabled;
+varying float ph;
+void vertex() { ph = fract(float(INSTANCE_ID) * 0.618); }
+void fragment() {
+	float on = step(0.55, fract(TIME * 0.6 + ph));
+	ALBEDO = vec3(1.0, 0.12, 0.1) * (0.25 + 3.5 * on);
+}
+"""
+	var bm := ShaderMaterial.new()
+	bm.shader = bsh
+	_multimesh(bead, tops, bm, false)
+	beacons = tops.size()
 
 
 func _build_lamps() -> void:

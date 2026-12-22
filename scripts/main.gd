@@ -65,6 +65,7 @@ var _lap_start := 0.0
 var _stuck_t := 0.0
 var _off_t := 0.0
 var _streaks: CPUParticles3D
+var _rain: CPUParticles3D
 var _results: Label
 var toast_label: Label
 var goal_label: Label
@@ -150,29 +151,61 @@ func _ready() -> void:
 func _build_environment() -> void:
 	var env := Environment.new()
 	var sky := Sky.new()
-	var sm := ProceduralSkyMaterial.new()
-	sm.sky_top_color = Color(0.03, 0.02, 0.1)
-	sm.sky_horizon_color = Color(0.3, 0.1, 0.35)
-	sm.ground_horizon_color = Color(0.3, 0.1, 0.35)
-	sm.ground_bottom_color = Color(0.02, 0.01, 0.05)
-	sm.sun_angle_max = 0.0
+	# Hand-made night sky: deep violet zenith, pink city glow on the horizon,
+	# stars and a haloed moon. Also feeds reflections on car paint.
+	var sh := Shader.new()
+	sh.code = """
+shader_type sky;
+float h3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+void sky() {
+	vec3 d = EYEDIR;
+	float h = d.y;
+	vec3 hor = vec3(0.42, 0.06, 0.32);
+	vec3 mid = vec3(0.05, 0.012, 0.1);
+	vec3 top = vec3(0.004, 0.002, 0.02);
+	vec3 col = mix(hor, mid, smoothstep(0.0, 0.16, h));
+	col = mix(col, top, smoothstep(0.14, 0.75, h));
+	col += vec3(0.12, 0.02, 0.1) * exp(-abs(h) * 40.0);  // thin hot band at the skyline
+	if (h < 0.0) col = mix(hor * 0.5, vec3(0.01, 0.0, 0.02), smoothstep(0.0, -0.25, h));
+	if (!AT_CUBEMAP_PASS) {
+		vec3 g = floor(d * 260.0);
+		float s = step(0.9975, h3(g)) * smoothstep(0.08, 0.35, h);
+		col += vec3(0.9, 0.85, 1.0) * s * (0.6 + 0.4 * sin(TIME * 2.0 + h3(g + 3.0) * 40.0));
+	}
+	vec3 md = normalize(vec3(0.32, 0.36, -0.88));
+	float m = max(dot(d, md), 0.0);
+	col += vec3(1.0, 0.95, 0.9) * smoothstep(0.99955, 0.99975, m) * 2.5;
+	col += vec3(0.5, 0.45, 0.8) * (pow(m, 900.0) * 0.6 + pow(m, 40.0) * 0.06);
+	COLOR = col;
+}
+"""
+	var sm := ShaderMaterial.new()
+	sm.shader = sh
 	sky.sky_material = sm
+	sky.radiance_size = Sky.RADIANCE_SIZE_64
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.45, 0.4, 0.7)
 	env.ambient_light_energy = 0.7
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.tonemap_exposure = 1.1
 	env.glow_enabled = true
-	env.glow_intensity = 0.9
-	env.glow_strength = 1.0
-	env.glow_bloom = 0.05
-	env.glow_hdr_threshold = 0.9
+	env.glow_intensity = 1.0
+	env.glow_strength = 1.1
+	env.glow_bloom = 0.08
+	env.glow_hdr_threshold = 0.85
+	env.set_glow_level(1, 0.6)
+	env.set_glow_level(3, 1.0)
+	env.set_glow_level(5, 0.7)  # wide soft halo around neon
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.2, 0.08, 0.28)
-	env.fog_density = 0.004
+	env.fog_light_color = Color(0.26, 0.07, 0.3)
+	env.fog_density = 0.0055
+	env.adjustment_enabled = true
+	env.adjustment_contrast = 1.08
+	env.adjustment_saturation = 1.12
 	env.fog_sky_affect = 0.0
 	var we := WorldEnvironment.new()
 	we.environment = env
@@ -744,6 +777,31 @@ func _build_streaks() -> void:
 	_streaks.mesh = m
 	_streaks.material_override = Game.glow(Color(0.75, 0.9, 1.0), 1.2, 0.28)
 	cam.add_child(_streaks)
+	# Light drizzle around the camera (sells the wet streets); scaled by tier.
+	_rain = CPUParticles3D.new()
+	_rain.amount = 160
+	_rain.lifetime = 0.7
+	_rain.local_coords = true
+	_rain.position = Vector3(0, 7, -9)
+	_rain.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	_rain.emission_box_extents = Vector3(16, 3, 14)
+	_rain.direction = Vector3(0.08, -1, 0.15)
+	_rain.spread = 2.0
+	_rain.gravity = Vector3.ZERO
+	_rain.initial_velocity_min = 24.0
+	_rain.initial_velocity_max = 30.0
+	var drop := BoxMesh.new()
+	drop.size = Vector3(0.02, 0.7, 0.02)
+	_rain.mesh = drop
+	_rain.material_override = Game.glow(Color(0.7, 0.8, 1.0), 0.8, 0.22)
+	cam.add_child(_rain)
+	Quality.changed.connect(func(_l: int, _n: String) -> void: _apply_rain())
+	_apply_rain()
+
+
+func _apply_rain() -> void:
+	_rain.emitting = Quality.level >= 1
+	_rain.amount = 160 if Quality.level >= 2 else 70
 
 
 func _fmt_time(t: float) -> String:
