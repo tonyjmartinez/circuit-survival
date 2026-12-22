@@ -35,7 +35,7 @@ Each mechanic gets a step in `tests/autopilot_test.gd` (or a new test there).
 - [x] Sound effects (countdown, GO, boost, turbo, landing, crash, build pop, chime, boing, fanfare, hop in/out) + night-drive music loop, all synthesised (M toggles music)
 - [x] Works on web (desktop) and Android landscape
 - [x] Performance pass: no real-time shadows or dynamic lights (blob shadows + additive light pools), cars/props merged per material, cached materials, pre-rendered engine loop, windowed track lookups -> draw calls 286 -> ~90, frame time about halved (more on lower tiers)
-- [x] City-street circuit: 12 right-angle corners (mixed lefts and rights) through the neon blocks
+- [x] Drift circuit: 12 corners with their own radii - fast sweepers, sharp corners, S-bends and a hairpin - true circular arcs, ~960 m lap
 - [x] Realistic engine: quiet harmonic hum, louder only under hard acceleration; soft car-to-car nudges with a muffled thud
 - [x] Polish: neon chevron signs at every corner, speed streaks, lap splits + FINAL LAP callout, results card, R / auto reset-to-track when stuck or lost
 - [x] Graphics overhaul: custom night sky (stars, haloed moon, pink skyline glow), rain-wet streets with neon smears, lit shopfronts + facade shading + flickering windows, blinking rooftop beacons, glossy car paint with faked neon reflections, sparks, drizzle, wider bloom + colour grade

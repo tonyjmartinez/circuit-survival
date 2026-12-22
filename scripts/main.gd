@@ -321,11 +321,11 @@ func _define_spots() -> void:
 	_add_spot("ramp_big", "ramp", Vector3(-82, 0, 5), west, 12.0, 4.0, 7.0, 6)
 	_add_spot("boost_track", "boost", Vector3(22, 0, -38.6), Vector3(1, 0, 0), 5.0, 0.0, 9.0, 4)
 	# Track pieces: rivals get no turbo off these, you do.
-	var i: int = world.nearest_index(Vector3(120, 0, -128))
+	var i: int = world.nearest_index(Vector3(85, 0, -77))
 	_add_spot("jump_track", "ramp", world.point_at(i), world.tangent_at(i), 10.0, 1.5, 13.0, 8)
-	i = world.nearest_index(Vector3(-120, 0, -165))
+	i = world.nearest_index(Vector3(0, 0, -272))
 	_add_spot("jump_track2", "ramp", world.point_at(i), world.tangent_at(i), 10.0, 1.6, 13.0, 7)
-	i = world.nearest_index(Vector3(15, 0, -250))
+	i = world.nearest_index(Vector3(-160, 0, -64))
 	_add_spot("boost_track2", "boost", world.point_at(i), world.tangent_at(i), 5.0, 0.0, 9.0, 5)
 
 

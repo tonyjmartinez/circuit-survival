@@ -232,6 +232,7 @@ func _physics_process(_dt: float) -> void:
 				hv.y = 0.0
 				var slip: float = rad_to_deg(hv.angle_to(-main.car.global_transform.basis.z))
 				Game.touch_ebrake = false
+				Game.touch_gas = false  # one-button: letting go of the button ends the drift
 				Game.touch_move = Vector2.ZERO
 				check("drift is controllable (no spin-out, keeps speed)", slip < 35.0 and hv.length() > 18.0,
 					"slip %.0f deg, speed %.1f m/s" % [slip, hv.length()])
@@ -280,10 +281,10 @@ func _physics_process(_dt: float) -> void:
 				check("sound: effects built, music loop rendered, gameplay plays sounds",
 					Sfx.streams.size() >= 12 and Sfx.music.stream != null and peak > 0.2 and peak < 1.0 and Sfx.played > 10,
 					"%d sfx, music peak %.2f, %d played" % [Sfx.streams.size(), peak, Sfx.played])
-				check("neon chevron signs mark every street corner", main.world.corner_signs == 12, "%d signs" % main.world.corner_signs)
+				check("warning signs mark the sharp corners", main.world.corner_signs >= 6, "%d signs" % main.world.corner_signs)
 				check("lap split shown during the race", main.lap_splits.size() >= 1, str(main.lap_splits))
 				var wb: float = main.car._all_wheels[0].global_position.y - main.car.WHEEL_R
-				check("apex pads exist on every corner", main.world.apexes.size() == 12, "%d pads, %d hit" % [main.world.apexes.size(), main.apex_hits])
+				check("apex pads on the corners", main.world.apexes.size() >= 10, "%d pads, %d hit" % [main.world.apexes.size(), main.apex_hits])
 				check("tyres sit on the road (no floating)", main.car.is_on_floor() and absf(wb) < 0.06, "wheel bottom %.3f" % wb)
 				check("trees planted (park + street)", main.world.trees > 70, "%d trees" % main.world.trees)
 				main.menu.open_pause()

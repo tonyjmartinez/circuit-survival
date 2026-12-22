@@ -44,7 +44,9 @@ func _physics_process(_dt: float) -> void:
 		200:
 			shot("racing")
 			main.cancel_race("")
-			place(Vector3(50, 0.05, -48), 0.0)  # approaching a street corner
+			var ci: int = main.world.nearest_index(Vector3(92, 0, -212))  # approaching a sharp corner
+			var ct: Vector3 = main.world.tangent_at(ci)
+			place(main.world.point_at(ci) + Vector3(0, 0.05, 0), atan2(-ct.x, -ct.z))
 		215:
 			shot("corner")
 			main.race_label.text = ""

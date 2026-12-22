@@ -7,14 +7,18 @@ extends Node3D
 ## race direction) and helpers for distances/tangents along it.
 
 const ROAD_WIDTH := 14.0
-## City-block circuit: corners of a grid route (travel order), each rounded
-## with a short fillet so it drives like 90-degree street corners.
+## Drift circuit through the city: corner points (travel order) and the arc
+## radius at each. Fast sweepers (big radius), sharp corners, S-bends and a
+## hairpin, with a long start straight.
 const LOOP_CTRL := [
-	Vector2(50, -35.4), Vector2(50, -80), Vector2(120, -80), Vector2(120, -170),
-	Vector2(60, -170), Vector2(60, -250), Vector2(-40, -250), Vector2(-40, -200),
-	Vector2(-120, -200), Vector2(-120, -120), Vector2(-160, -120), Vector2(-160, -35.4),
+	Vector2(70, -35.4), Vector2(100, -118), Vector2(62, -178), Vector2(120, -238),
+	Vector2(40, -282), Vector2(-40, -262), Vector2(-70, -200), Vector2(-20, -180),
+	Vector2(-95, -150), Vector2(-62, -100), Vector2(-150, -92), Vector2(-170, -35.4),
 ]
-const CORNER_R := 14.0
+const CORNER_RADII := [26.0, 45.0, 30.0, 16.0, 38.0, 12.0, 14.0, 10.0, 16.0, 13.0, 20.0, 14.0]
+const SHARP_DEG := 75.0
+## Per-corner geometry, filled in _ready: {c, din, dout, r, t, deg, inward, apex}
+var corners: Array = []
 const START_LINE := Vector3(-30, 0, -35.4)  # on the spline; race goes +x here
 const START_LINE_2D := Vector2(-30, -35.4)
 
@@ -31,7 +35,8 @@ var apexes: Array = []  # [Vector3 pos, Vector3 dir] inside-line drift boost pad
 
 func _ready() -> void:
 	_rng.seed = 2026
-	_loop2 = _sample_streets(LOOP_CTRL, CORNER_R, 2.0)
+	_compute_corners()
+	_loop2 = _sample_streets(2.0)
 	for p in _loop2:
 		loop.append(Vector3(p.x, 0, p.y))
 	start_idx = nearest_index(START_LINE)
@@ -50,22 +55,37 @@ func _ready() -> void:
 
 # --- Track math ---------------------------------------------------------------
 
-func _sample_streets(pts: Array, r: float, step: float) -> PackedVector2Array:
-	# Dense polyline: straight runs between corners, quadratic-bezier fillets
-	# (tangent points r before/after each corner) at the corners.
-	var dense := PackedVector2Array()
-	var n := pts.size()
+func _compute_corners() -> void:
+	var n := LOOP_CTRL.size()
 	for i in range(n):
-		var p: Vector2 = pts[(i - 1 + n) % n]
-		var c: Vector2 = pts[i]
-		var q: Vector2 = pts[(i + 1) % n]
-		var a := c - (c - p).normalized() * r
-		var b := c + (q - c).normalized() * r
-		for k in range(8):
-			var t := k / 8.0
-			dense.append(a.lerp(c, t).lerp(c.lerp(b, t), t))
-		dense.append(b)
-	# Resample at an even step so indices map to distance.
+		var c: Vector2 = LOOP_CTRL[i]
+		var pc: Vector2 = LOOP_CTRL[(i - 1 + n) % n]
+		var qc: Vector2 = LOOP_CTRL[(i + 1) % n]
+		var din: Vector2 = (c - pc).normalized()
+		var dout: Vector2 = (qc - c).normalized()
+		var th := acos(clampf(din.dot(dout), -1.0, 1.0))
+		var r: float = CORNER_RADII[i]
+		var t := r * tan(th * 0.5)
+		var turn_sign := 1.0 if din.cross(dout) > 0.0 else -1.0
+		var nl := Vector2(-din.y, din.x) * turn_sign  # toward the inside of the turn
+		var o := c - din * t + nl * r                  # arc centre
+		var apex := o + (c - o).normalized() * r       # arc midpoint on the centre line
+		corners.append({"c": c, "din": din, "dout": dout, "r": r, "t": t, "deg": rad_to_deg(th),
+			"inward": (o - c).normalized(), "apex": apex, "o": o, "sign": turn_sign})
+
+
+func _sample_streets(step: float) -> PackedVector2Array:
+	# Straights between corners joined by true circular arcs.
+	var dense := PackedVector2Array()
+	for k in corners:
+		var a: Vector2 = k.c - k.din * k.t
+		var b: Vector2 = k.c + k.dout * k.t
+		var o: Vector2 = k.o
+		var a0 := (a - o).angle()
+		var d := wrapf((b - o).angle() - a0, -PI, PI)
+		var segs := maxi(2, int(absf(d) * k.r / 1.5))
+		for j in range(segs + 1):
+			dense.append(o + Vector2.from_angle(a0 + d * j / segs) * k.r)
 	var out := PackedVector2Array()
 	var carry := 0.0
 	var m := dense.size()
@@ -73,11 +93,11 @@ func _sample_streets(pts: Array, r: float, step: float) -> PackedVector2Array:
 		var u := dense[i]
 		var v := dense[(i + 1) % m]
 		var seg := u.distance_to(v)
-		var d := carry
-		while d < seg:
-			out.append(u.lerp(v, d / seg))
-			d += step
-		carry = d - seg
+		var dd := carry
+		while dd < seg:
+			out.append(u.lerp(v, dd / seg))
+			dd += step
+		carry = dd - seg
 	return out
 
 
@@ -261,12 +281,13 @@ void fragment() {
 	m.shader = sh
 	var xw := PackedVector2Array()
 	var xd := PackedVector2Array()
-	var nc := LOOP_CTRL.size()
-	for i in range(nc):
-		var c: Vector2 = LOOP_CTRL[i]
-		var din: Vector2 = (c - LOOP_CTRL[(i - 1 + nc) % nc]).normalized()
-		xw.append(c - din * (CORNER_R + 5.0))
-		xd.append(din)
+	for k in corners:
+		if k.deg > SHARP_DEG:
+			xw.append(k.c - k.din * (k.t + 6.0))
+			xd.append(k.din)
+	while xw.size() < 12:
+		xw.append(Vector2(9999, 9999))
+		xd.append(Vector2(1, 0))
 	m.set_shader_parameter("xw", xw)
 	m.set_shader_parameter("xd", xd)
 	var half := ROAD_WIDTH / 2.0 + 1.2
@@ -638,15 +659,12 @@ func _build_corner_signs() -> void:
 	add_child(boards)
 	var dark := Game.mat(Color(0.1, 0.08, 0.16))
 	var pole := Game.mat(Color(0.3, 0.3, 0.38))
-	var n := LOOP_CTRL.size()
-	for i in range(n):
-		var p: Vector2 = LOOP_CTRL[(i - 1 + n) % n]
-		var c: Vector2 = LOOP_CTRL[i]
-		var q: Vector2 = LOOP_CTRL[(i + 1) % n]
-		var din := (c - p).normalized()
-		var dout := (q - c).normalized()
-		var out := (din - dout).normalized()  # away from the inside of the turn
-		var at := c + out * 7.5
+	for k in corners:
+		if k.deg <= SHARP_DEG:
+			continue  # sweepers flow; only sharp corners get warning boards
+		var din: Vector2 = k.din
+		var dout: Vector2 = k.dout
+		var at: Vector2 = k.apex - k.inward * 15.0
 		var right_turn := Vector2(-din.y, din.x).dot(dout) > 0.0  # viewer's right = (-fz, fx)
 		var col: Color = Color(1.0, 0.3, 0.65) if right_turn else Color(0.3, 0.95, 1.0)
 		var holder := Node3D.new()
@@ -684,16 +702,11 @@ func _build_apex_pads() -> void:
 	# Glowing chevron pads on the inside line of every corner. Drift across one
 	# and it pays a boost + points (player only). One draw call for all 12.
 	var xf: Array[Transform3D] = []
-	var n := LOOP_CTRL.size()
-	for i in range(n):
-		var c: Vector2 = LOOP_CTRL[i]
-		var prev_c: Vector2 = LOOP_CTRL[(i - 1 + n) % n]
-		var next_c: Vector2 = LOOP_CTRL[(i + 1) % n]
-		var din: Vector2 = (c - prev_c).normalized()
-		var dout: Vector2 = (next_c - c).normalized()
-		var inward: Vector2 = (dout - din).normalized()
-		var at: Vector2 = c + inward * (CORNER_R * 0.25 * sqrt(2.0) + 3.6)
-		var dir: Vector2 = (din + dout).normalized()
+	for k in corners:
+		if k.deg < 40.0:
+			continue
+		var at: Vector2 = k.apex + k.inward * 3.6
+		var dir: Vector2 = (k.din + k.dout).normalized()
 		var p3 := Vector3(at.x, 0.055, at.y)
 		var d3 := Vector3(dir.x, 0, dir.y)
 		apexes.append([p3, d3])
@@ -745,8 +758,8 @@ func _build_trees() -> void:
 			if c.distance_to(START_LINE_2D) < 40.0 or c.distance_to(Vector2(-35, -54)) < 20.0:
 				continue
 			var near_corner := false
-			for k in LOOP_CTRL:
-				if c.distance_to(k) < 24.0:
+			for k in corners:
+				if c.distance_to(k.apex) < 20.0:
 					near_corner = true
 			var blocked := near_corner
 			for k in _keepout:
