@@ -40,6 +40,8 @@ var airborne := false
 var air_time := 0.0
 var boost_time := 0.0
 var drift_charge := 0.0
+var drifting := false  # player drift state (one-button model)
+var _neutral_t := 0.0
 # Stats (garage upgrades raise these for the player; see apply_upgrades)
 var top_speed := MAX_SPEED
 var accel := ACCEL
@@ -80,6 +82,9 @@ var _audio: AudioStreamPlayer
 static var _paint_shader: Shader
 static var _shadow_mat: ShaderMaterial
 var _road_idx := -1
+var _trail: ImmediateMesh
+var _trail_pts: Array = []
+static var _trail_mat: ShaderMaterial
 var _sparks: CPUParticles3D
 var _spark_t := 0.0
 var _engine_load := 0.0
@@ -112,6 +117,7 @@ func _build_visuals() -> void:
 		_paint_shader = Shader.new()
 		_paint_shader.code = """
 shader_type spatial;
+render_mode diffuse_toon, specular_toon;
 uniform vec4 paint : source_color = vec4(1.0);
 void fragment() {
 	vec3 wn = (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz;
@@ -126,6 +132,7 @@ void fragment() {
 	var paint := ShaderMaterial.new()
 	paint.shader = _paint_shader
 	paint.set_shader_parameter("paint", body_color)
+	paint.next_pass = Game.outline_material(1.3)  # comic ink line
 	var dark := Game.mat(Color(0.07, 0.07, 0.09), 0.5)
 	var glass := Game.mat(Color(0.08, 0.1, 0.16), 0.08, 0.6)
 	var tyre := Game.mat(Color(0.1, 0.1, 0.12), 0.9)
@@ -342,6 +349,53 @@ func _build_audio() -> void:
 	_screech.play()
 
 
+## Neon light trails streaming from the tail lights while drifting.
+func _update_trail(on: bool) -> void:
+	if _trail == null:
+		_trail = ImmediateMesh.new()
+		var mi := MeshInstance3D.new()
+		mi.mesh = _trail
+		mi.top_level = true
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if _trail_mat == null:
+			var sh := Shader.new()
+			sh.code = """
+shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled;
+void fragment() { ALBEDO = COLOR.rgb * COLOR.a * 2.2; }
+"""
+			_trail_mat = ShaderMaterial.new()
+			_trail_mat.shader = sh
+		mi.material_override = _trail_mat
+		add_child(mi)
+	if on:
+		_trail_pts.append([to_global(Vector3(-0.85, 0.62, 2.25)), to_global(Vector3(0.85, 0.62, 2.25))])
+		if _trail_pts.size() > 42:
+			_trail_pts.pop_front()
+	elif not _trail_pts.is_empty():
+		_trail_pts.pop_front()
+		if not _trail_pts.is_empty():
+			_trail_pts.pop_front()
+	_trail.clear_surfaces()
+	var n := _trail_pts.size()
+	if n < 2:
+		return
+	var col := body_color.lightened(0.3)
+	if is_player:
+		col = Color(1.0, 0.25, 0.45) if drift_charge < 1.0 else (Color(0.3, 1.0, 1.0) if drift_charge < 2.0 else Color(1.0, 0.85, 0.4))
+	for side in range(2):
+		_trail.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+		for i in range(n):
+			var p: Vector3 = _trail_pts[i][side]
+			var a := float(i) / float(n - 1)
+			var w := 0.05 + 0.07 * a
+			_trail.surface_set_color(Color(col, a * a))
+			_trail.surface_add_vertex(p + Vector3(0, w, 0))
+			_trail.surface_set_color(Color(col, a * a))
+			_trail.surface_add_vertex(p - Vector3(0, w, 0))
+		_trail.surface_end()
+
+
 func _sync_ground_fx() -> void:
 	# Top-level so it ignores body pitch/roll; follow the car every frame,
 	# even while parked/frozen (physics-side visuals don't run then).
@@ -360,7 +414,7 @@ func _process(_dt: float) -> void:
 	if _audio == null:
 		return
 	var speed := absf(forward_speed)
-	var gas := driver_active and Game.is_gas()
+	var gas := driver_active and Game.is_drive()
 	# Load: high only while really pulling (gas, below top speed, or boosting).
 	var load := 0.0
 	if gas:
@@ -411,7 +465,23 @@ func _inputs() -> Array:
 	if frozen or not driver_active:
 		return [0.0, false, false, false]
 	if is_player:
-		return [Game.get_move().x, Game.is_gas(), Game.is_brake(), Game.is_ebrake()]
+		# One-button driving: hold to drive; steer while holding at speed and the
+		# car slides into a drift that keeps going as long as you hold.
+		var steer_in := Game.get_move().x
+		var btn := Game.is_drive()
+		var f0 := forward_speed
+		if btn and f0 > 9.0 and absf(steer_in) > 0.25:
+			drifting = true
+		if drifting:
+			if not btn or f0 < 6.0:
+				drifting = false
+			elif absf(steer_in) < 0.1:
+				_neutral_t += get_physics_process_delta_time()
+				if _neutral_t > 0.45:
+					drifting = false
+			else:
+				_neutral_t = 0.0
+		return [steer_in, btn, Game.is_brake(), drifting]
 	return _ai_inputs()
 
 
@@ -455,7 +525,7 @@ func _ai_inputs() -> Array:
 	if _reverse > 0.0:
 		return [clampf(ang * 2.0, -1.0, 1.0), false, true, false]
 	var steer := clampf(-ang * 2.4, -1.0, 1.0)
-	return [steer, speed < target_speed, speed > target_speed + 4.0, false]
+	return [steer, speed < target_speed, speed > target_speed + 4.0, turn > 0.9 and speed > 15.0 and shift == 0.0]  # rivals drift the big corners too
 
 
 func _physics_process(dt: float) -> void:
@@ -516,7 +586,7 @@ func _physics_process(dt: float) -> void:
 			f = move_toward(f, 0.0, COAST * dt)
 		if f > vmax:
 			f = move_toward(f, vmax, 12.0 * dt)
-		if ebrake:
+		if ebrake and not is_player:
 			f = move_toward(f, 0.0, 2.0 * dt)  # drifting keeps most of your speed
 		f = maxf(f, -REVERSE_MAX)
 		var grip := (DRIFT_GRIP if ebrake else GRIP) * grip_mult * (0.75 if offroad else 1.0)
@@ -623,6 +693,7 @@ func _physics_process(dt: float) -> void:
 	_prev_f = f
 	forward_speed = f
 	sliding = grounded and absf(l) > 2.5 and absf(f) > 4.0
+	_update_trail(ebrake and grounded and absf(f) > 8.0)
 	_update_visuals(dt, f, lat_acc, long_acc, braking or ebrake)
 
 

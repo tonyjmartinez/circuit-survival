@@ -85,6 +85,11 @@ func is_brake() -> bool:
 	return Input.is_action_pressed("brake") or touch_move.y < -0.55
 
 
+## The one driving button: Space / W / Up / touch DRIFT all count.
+func is_drive() -> bool:
+	return Input.is_action_pressed("accel") or Input.is_action_pressed("ebrake") or touch_gas or touch_ebrake
+
+
 func is_ebrake() -> bool:
 	return Input.is_action_pressed("ebrake") or touch_ebrake
 
@@ -289,6 +294,33 @@ void fragment() {
 	m.shader = _blob_shader
 	m.set_shader_parameter("strength", strength)
 	return m
+
+
+## Ink outline (inverted hull, constant screen width) for the comic look.
+## Use as a material's next_pass.
+func outline_material(width := 1.0) -> ShaderMaterial:
+	var key := "outline%s" % width
+	if not _mats.has(key):
+		var sh := Shader.new()
+		sh.code = """
+shader_type spatial;
+render_mode unshaded, cull_front, shadows_disabled;
+uniform float width = 1.0;
+void vertex() {
+	vec4 vp = MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
+	vec3 vn = normalize((MODELVIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	vp.xyz += vn * width * 0.0022 * max(-vp.z, 1.0);
+	POSITION = PROJECTION_MATRIX * vp;
+}
+void fragment() {
+	ALBEDO = vec3(0.025, 0.0, 0.06);
+}
+"""
+		var m := ShaderMaterial.new()
+		m.shader = sh
+		m.set_shader_parameter("width", width)
+		_mats[key] = m
+	return _mats[key]
 
 
 func ground_quad(parent: Node, size: Vector2, pos: Vector3, material: Material) -> MeshInstance3D:

@@ -71,6 +71,14 @@ var toast_label: Label
 var goal_label: Label
 var help_label: Label
 var speed_label: Label
+var drift_label: Label
+var drift_points := 0.0      # live (unbanked) points of the current drift
+var drift_total := 0         # banked this race
+var drift_best := 0
+var apex_hits := 0
+var _drift_time := 0.0
+var _drift_live := false
+var _apex_cd: Array[float] = []
 
 
 func _ready() -> void:
@@ -118,6 +126,7 @@ func _ready() -> void:
 	cam.current = true
 	cam.snap()
 	_build_streaks()
+	_build_grade()
 	menu = MenuScript.new()
 	add_child(menu)
 	if not Game.skip_title:
@@ -691,6 +700,7 @@ func _wrap(d: int) -> int:
 
 func _go() -> void:
 	race_state = "racing"
+	drift_total = 0
 	lap_splits.clear()
 	_lap_seen = 1
 	_lap_start = 0.0
@@ -741,17 +751,59 @@ func _finish_race() -> void:
 	player_place = place
 	last_place = place
 	var reward: int = REWARDS[place - 1]
+	var drift_bonus := mini(drift_total / 2500, 6)
+	reward += drift_bonus
 	var best := Game.record_race(place, race_time)
 	Game.add_planks(reward)
 	big_label.text = PLACE_NAMES[place - 1] + "!"
 	big_label.modulate.a = 1.0
 	create_tween().tween_property(big_label, "modulate:a", 0.0, 1.0).set_delay(1.6)
-	toast("+%d planks%s  -  build ramps in the stunt park!" % [reward, "  (best time!)" if best else ""], 4.5)
+	toast("+%d planks (drift score %d = +%d)%s" % [reward, drift_total, drift_bonus, "  best time!" if best else ""], 4.5)
 	Sfx.play("fanfare" if place <= 2 else "chime")
 	if place == 1:
 		_confetti(car.global_position + Vector3(0, 3, 0))
 	_show_results()
 	_park_timer = 3.0
+
+
+## Signature look: indigo shadows / peach highlights split-tone, a soft
+## vignette, faint film grain and a whisper of chromatic fringe at the edges.
+## One full-screen pass, HIGH/ULTRA only.
+var _grade: CanvasLayer
+
+
+func _build_grade() -> void:
+	_grade = CanvasLayer.new()
+	_grade.layer = -1
+	add_child(_grade)
+	var rect := ColorRect.new()
+	rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sh := Shader.new()
+	sh.code = """
+shader_type canvas_item;
+uniform sampler2D screen_tex : hint_screen_texture, filter_linear;
+void fragment() {
+	vec2 uv = SCREEN_UV;
+	vec2 d = uv - 0.5;
+	float r2 = dot(d, d);
+	vec2 off = d * r2 * 0.014;
+	vec3 c = vec3(texture(screen_tex, uv + off).r, texture(screen_tex, uv).g, texture(screen_tex, uv - off).b);
+	float l = dot(c, vec3(0.299, 0.587, 0.114));
+	c *= mix(vec3(0.82, 0.78, 1.18), vec3(1.07, 0.97, 0.9), smoothstep(0.08, 0.7, l));
+	c += vec3(0.07, 0.01, 0.14) * (1.0 - smoothstep(0.0, 0.3, l)) * 0.5;
+	c *= 1.0 - smoothstep(0.12, 0.55, r2) * 0.42;
+	float g = fract(sin(dot(floor(uv * vec2(960.0, 540.0)) + floor(TIME * 24.0) * 7.31, vec2(12.9898, 78.233))) * 43758.5453);
+	c += (g - 0.5) * 0.03;
+	COLOR = vec4(c, 1.0);
+}
+"""
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	rect.material = m
+	_grade.add_child(rect)
+	Quality.changed.connect(func(_l: int, _n: String) -> void: _grade.visible = Quality.level >= 2)
+	_grade.visible = Quality.level >= 2
 
 
 func _build_streaks() -> void:
@@ -804,6 +856,53 @@ func _apply_rain() -> void:
 	_rain.amount = 160 if Quality.level >= 2 else 70
 
 
+func drift_mult() -> int:
+	return mini(1 + int(_drift_time / 1.5), 5)
+
+
+## Drift scoring: points flow while you hold a drift (more for speed and
+## angle), the multiplier climbs the longer you chain it, a wall hit loses the
+## lot. Drifting over a corner's inside-line apex pad pays a boost + bonus.
+func _update_drift(dt: float, speed: float) -> void:
+	if _apex_cd.size() != world.apexes.size():
+		_apex_cd.resize(world.apexes.size())
+		_apex_cd.fill(0.0)
+	for i in range(_apex_cd.size()):
+		_apex_cd[i] = maxf(0.0, _apex_cd[i] - dt)
+	var on: bool = driving and car.drifting and speed > 8.0
+	if on:
+		if not _drift_live:
+			_drift_live = true
+			drift_points = 0.0
+			_drift_time = 0.0
+		_drift_time += dt
+		var hv := Vector3(car.velocity.x, 0, car.velocity.z)
+		var slip := 0.0
+		if hv.length() > 1.0:
+			slip = absf((-car.global_transform.basis.z).signed_angle_to(hv, Vector3.UP))
+		drift_points += dt * speed * (2.0 + slip * 8.0) * drift_mult()
+		for i in range(world.apexes.size()):
+			var ap: Vector3 = world.apexes[i][0]
+			if _apex_cd[i] <= 0.0 and _flat_dist(car.global_position, ap) < 3.4:
+				_apex_cd[i] = 5.0
+				apex_hits += 1
+				drift_points += 250.0 * drift_mult()
+				car.boost_time = maxf(car.boost_time, 1.2 * car.nitro)
+				Sfx.play("turbo", -4.0)
+				toast("APEX BOOST  +%d" % (250 * drift_mult()), 1.2)
+		drift_label.text = "DRIFT  %d   x%d" % [int(drift_points), drift_mult()]
+		drift_label.modulate = Color(1, 1, 1, 1)
+		drift_label.scale = Vector2.ONE
+	elif _drift_live:
+		_drift_live = false
+		var pts := int(drift_points)
+		if race_state == "racing":
+			drift_total += pts
+		drift_best = maxi(drift_best, pts)
+		drift_label.text = "+%d" % pts
+		create_tween().tween_property(drift_label, "modulate:a", 0.0, 0.9).set_delay(0.5)
+
+
 func _fmt_time(t: float) -> String:
 	return "%d:%04.1f" % [int(t) / 60, fmod(t, 60.0)]
 
@@ -830,7 +929,7 @@ func _auto_recover(dt: float, speed: float) -> void:
 		_stuck_t = 0.0
 		_off_t = 0.0
 		return
-	_stuck_t = _stuck_t + dt if speed < 2.0 and Game.is_gas() else 0.0
+	_stuck_t = _stuck_t + dt if speed < 2.0 and Game.is_drive() else 0.0
 	var off: float = world.road_distance_near(car.global_position, racers[0].idx)[0]
 	_off_t = _off_t + dt if off > 22.0 else 0.0
 	if _stuck_t > 3.5 or _off_t > 2.5:
@@ -863,6 +962,13 @@ func cancel_race(reason: String) -> void:
 # --- Events ----------------------------------------------------------------
 
 func _on_crash(impact: float) -> void:
+	if _drift_live and impact > 3.0:
+		_drift_live = false
+		drift_points = 0.0
+		_drift_time = 0.0
+		drift_label.text = "DRIFT LOST"
+		drift_label.modulate = Color(1, 0.4, 0.4, 1)
+		create_tween().tween_property(drift_label, "modulate:a", 0.0, 0.8).set_delay(0.4)
 	cam.shake = clampf(impact / 30.0, 0.05, 0.35)
 	Sfx.play("crash", linear_to_db(clampf(impact / 25.0, 0.12, 0.55)))
 
@@ -976,6 +1082,12 @@ func _build_hud() -> void:
 	goal_label.offset_top = 16
 	goal_label.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 
+	drift_label = _make_label(root, 30, Color(1.0, 0.45, 0.8), HORIZONTAL_ALIGNMENT_CENTER)
+	drift_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	drift_label.offset_top = -120
+	drift_label.offset_bottom = -70
+	drift_label.add_theme_constant_override("outline_size", 8)
+	drift_label.add_theme_color_override("font_outline_color", Color(0.1, 0.0, 0.18))
 	speed_label = _make_label(root, 16, Color(1, 1, 1, 0.8), HORIZONTAL_ALIGNMENT_CENTER)
 	speed_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	speed_label.offset_top = -34
@@ -1117,6 +1229,7 @@ func _process(dt: float) -> void:
 				create_tween().tween_property(big_label, "modulate:a", 0.0, 0.8).set_delay(1.0)
 				Sfx.play("chime")
 	_auto_recover(dt, speed)
+	_update_drift(dt, speed)
 	if driving and Input.is_action_just_pressed("reset_car"):
 		respawn_car()
 	if _streaks:
@@ -1142,7 +1255,7 @@ func _process(dt: float) -> void:
 	if driving:
 		touch_ui.set_mode("car")
 		touch_ui.set_action("HOP OUT" if speed < 6.0 and not busy and race_state == "free" else "")
-		help_label.text = "W/S gas/brake    A/D steer    SPACE drift    E hop out    M music"
+		help_label.text = "Hold SPACE or W to drive - steer while holding to drift    A/D steer    S brake    E hop out"
 	else:
 		touch_ui.set_mode("foot")
 		touch_ui.set_action("")

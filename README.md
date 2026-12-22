@@ -18,6 +18,7 @@ planks, build ramps and boost pads, then launch off what you built.
 Progress saves automatically (`user://save_v3.json`, IndexedDB on web).
 
 ## Controls
+One-button driving: hold SPACE / W (or the DRIFT button on touch) to drive; steer while holding to drift. S brakes.
 R resets the car onto the track (also automatic mid-race if you're stuck or far off-road).
 | | Keyboard | Touch (landscape) |
 |---|---|---|

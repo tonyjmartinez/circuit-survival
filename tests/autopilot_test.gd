@@ -141,7 +141,10 @@ func _physics_process(_dt: float) -> void:
 					others.append("%.1fs" % o.time if o.done else "%d%%" % int(100.0 * o.prog / (main.LAPS * w.loop.size())))
 				check("race finishes after %d laps" % main.LAPS, Game.races_run == 1,
 					"place %d, %.1fs; rivals %s" % [main.last_place, Game.best_time, ", ".join(others)])
-				check("planks awarded by place", Game.planks == main.REWARDS[main.last_place - 1], "%d planks" % Game.planks)
+				var dbonus: int = mini(main.drift_total / 2500, 6)
+				check("planks awarded by place + drift bonus", Game.planks == main.REWARDS[main.last_place - 1] + dbonus,
+					"%d planks, drift score %d (+%d)" % [Game.planks, main.drift_total, dbonus])
+				check("racing line drifts score points", main.drift_total > 0, "%d pts" % main.drift_total)
 				goto("avoid")
 		"avoid":
 			# A rival comes up behind the stopped player car and must steer around it.
@@ -280,6 +283,7 @@ func _physics_process(_dt: float) -> void:
 				check("neon chevron signs mark every street corner", main.world.corner_signs == 12, "%d signs" % main.world.corner_signs)
 				check("lap split shown during the race", main.lap_splits.size() >= 1, str(main.lap_splits))
 				var wb: float = main.car._all_wheels[0].global_position.y - main.car.WHEEL_R
+				check("apex pads exist on every corner", main.world.apexes.size() == 12, "%d pads, %d hit" % [main.world.apexes.size(), main.apex_hits])
 				check("tyres sit on the road (no floating)", main.car.is_on_floor() and absf(wb) < 0.06, "wheel bottom %.3f" % wb)
 				check("trees planted (park + street)", main.world.trees > 70, "%d trees" % main.world.trees)
 				main.menu.open_pause()

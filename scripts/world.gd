@@ -26,6 +26,7 @@ var _keepout: Array = []  # [Vector2 center, radius]
 var corner_signs := 0
 var beacons := 0
 var trees := 0
+var apexes: Array = []  # [Vector3 pos, Vector3 dir] inside-line drift boost pads
 
 
 func _ready() -> void:
@@ -42,6 +43,7 @@ func _ready() -> void:
 	_build_city()
 	_build_lamps()
 	_build_corner_signs()
+	_build_apex_pads()
 	_build_trees()
 	_build_walls()
 
@@ -547,6 +549,7 @@ func _build_city() -> void:
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = mm
 	mmi.material_override = _tower_material()
+	mmi.material_override.next_pass = Game.outline_material(1.6)
 	add_child(mmi)
 	for k in signs.keys():
 		_multimesh(BoxMesh.new(), signs[k], Game.glow(NEON[k], 3.5), false)
@@ -677,6 +680,45 @@ func _build_corner_signs() -> void:
 	Game.bake(boards)
 
 
+func _build_apex_pads() -> void:
+	# Glowing chevron pads on the inside line of every corner. Drift across one
+	# and it pays a boost + points (player only). One draw call for all 12.
+	var xf: Array[Transform3D] = []
+	var n := LOOP_CTRL.size()
+	for i in range(n):
+		var c: Vector2 = LOOP_CTRL[i]
+		var prev_c: Vector2 = LOOP_CTRL[(i - 1 + n) % n]
+		var next_c: Vector2 = LOOP_CTRL[(i + 1) % n]
+		var din: Vector2 = (c - prev_c).normalized()
+		var dout: Vector2 = (next_c - c).normalized()
+		var inward: Vector2 = (dout - din).normalized()
+		var at: Vector2 = c + inward * (CORNER_R * 0.25 * sqrt(2.0) + 3.6)
+		var dir: Vector2 = (din + dout).normalized()
+		var p3 := Vector3(at.x, 0.055, at.y)
+		var d3 := Vector3(dir.x, 0, dir.y)
+		apexes.append([p3, d3])
+		xf.append(Transform3D(Basis(Vector3.UP, atan2(-d3.x, -d3.z)), p3))
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
+void fragment() {
+	vec2 uv = UV;
+	float chev = fract((1.0 - uv.y) * 3.0 - abs(uv.x - 0.5) * 1.4 - TIME * 1.6);
+	float stripe = smoothstep(0.0, 0.08, chev) * (1.0 - smoothstep(0.35, 0.45, chev));
+	float edge = smoothstep(0.42, 0.5, abs(uv.x - 0.5)) + smoothstep(0.44, 0.5, abs(uv.y - 0.5));
+	float fade = 1.0 - smoothstep(0.3, 0.5, abs(uv.y - 0.5));
+	vec3 col = mix(vec3(0.2, 1.0, 1.0), vec3(1.0, 0.3, 0.8), uv.y);
+	ALBEDO = col * (stripe * 1.4 * fade + clamp(edge, 0.0, 1.0) * 0.8);
+}
+"""
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	var q := PlaneMesh.new()
+	q.size = Vector2(4.6, 8.0)
+	_multimesh(q, xf, m, false)
+
+
 func _build_trees() -> void:
 	# Each tree = tapered trunk + 3-4 lumpy canopy clumps with leaf shading and
 	# a hint of neon rim light. Park trees fill the infield; street trees in
@@ -744,7 +786,7 @@ func _build_trees() -> void:
 	var leaf_sh := Shader.new()
 	leaf_sh.code = """
 shader_type spatial;
-render_mode diffuse_lambert_wrap;
+render_mode diffuse_toon;
 varying flat vec4 cd;
 varying vec3 wp;
 varying vec3 lp;

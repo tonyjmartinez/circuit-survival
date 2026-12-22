@@ -1,6 +1,6 @@
 extends Control
 ## On-screen controls for phones/tablets (landscape).
-## Left half: floating thumb stick. Right side: GAS + E-BRAKE (in car) and a
+## Left half: floating thumb stick. Right side: one DRIFT button (in car) and a
 ## EXIT button when slow enough. On foot: stick only (auto enter / build).
 
 const JOY_RADIUS := 90.0
@@ -42,8 +42,8 @@ func _buttons() -> Dictionary:
 	var s := size
 	var b := {}
 	if mode == "car":
-		b["gas"] = [Vector2(s.x - 130, s.y - 135), 85.0, "GAS", Game.MINT]
-		b["ebrake"] = [Vector2(s.x - 310, s.y - 85), 62.0, "DRIFT", Game.PINK]
+		# One big button: hold to drive, steer while holding to drift.
+		b["gas"] = [Vector2(s.x - 150, s.y - 140), 105.0, "DRIFT", Game.PINK]
 		if action_label != "":
 			b["action"] = [Vector2(s.x - 110, s.y - 320), 52.0, action_label, Color(0.85, 0.85, 0.85)]
 	return b

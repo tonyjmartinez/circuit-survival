@@ -62,6 +62,8 @@ func _process(_dt: float) -> void:
 ## Debug toggles for measuring: -- noshadow nolights noglow nomsaa scale=0.5
 func _ablate(args: Array) -> void:
 	for a in args:
+		if a == "nograde" and main._grade:
+			main._grade.visible = false
 		if a == "noshadow" or a == "nolights":
 			for n in main.find_children("*", "Light3D", true, false):
 				if n is DirectionalLight3D:
