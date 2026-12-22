@@ -163,9 +163,9 @@ func _set_hud(on: bool) -> void:
 func _toggle_help() -> void:
 	_help.visible = not _help.visible
 	if DisplayServer.is_touchscreen_available():
-		_help.text = "Left stick: steer    Hold DRIFT: drive - steer while holding to slide\nHOP OUT to walk, walk to your car to get back in"
+		_help.text = "Left stick: steer    DRIVE: go (steer while holding = drift)    BRAKE: slow, keeps the slide\nE-BRAKE: hold through a turn - sparks go blue, orange, pink - let go for a turbo\nHOP OUT to walk, walk to your car to get back in"
 	else:
-		_help.text = "Hold SPACE / W  drive     A / D  steer (hold + steer = drift)     S  brake\nE  hop out / in     R  back on track     M  music     Q  graphics     Esc  pause"
+		_help.text = "W  drive (steer while holding = drift)     A / D  steer     S  brake (keeps the slide)\nSPACE  e-brake: hold through a turn - blue, orange, pink sparks - let go for a turbo\nE  hop out / in     R  back on track     M  music     Q  graphics     Esc  pause"
 	_help.text += "\n\nDrift to score: longer drifts climb the multiplier, walls lose it. Let go of a long drift for a boost.\nCross the glowing chevron pads on the inside of corners while drifting for an APEX BOOST.\nDrive into the glowing RACE arch to start a race - your drift score pays bonus planks.\nPlace well to win planks, then stop on a blue plate in the stunt park to build ramps and boosts.\nSpend planks at the GARAGE to upgrade engine, tyres and nitro."
 
 

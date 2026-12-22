@@ -95,6 +95,8 @@ func walk_to(target: Vector3) -> float:
 func idle() -> void:
 	Game.touch_move = Vector2.ZERO
 	Game.touch_gas = false
+	Game.touch_brake = false
+	Game.touch_ebrake = false
 
 
 func place_car(pos: Vector3, yaw: float) -> void:
@@ -225,7 +227,6 @@ func _physics_process(_dt: float) -> void:
 				main.car.velocity = t * 28.0
 			elif phase_frames < 80:
 				Game.touch_gas = true
-				Game.touch_ebrake = true
 				Game.touch_move = Vector2(0.8, 0)
 			elif phase_frames == 80:
 				var hv: Vector3 = main.car.velocity
@@ -239,6 +240,43 @@ func _physics_process(_dt: float) -> void:
 			elif phase_frames == 90:
 				check("releasing a held drift gives a drift boost", main.drift_boosts >= 1 and main.car.boost_time > 0.0,
 					"%d drift boosts" % main.drift_boosts)
+				idle()
+				goto("brakes")
+		"brakes":
+			# Regular brake mid-drift keeps the slide; e-brake through a turn charges
+			# a mini-turbo that fires on release.
+			var s1: int = w.start_idx + 40
+			if phase_frames == 1:
+				idle()
+				var t: Vector3 = w.tangent_at(s1)
+				place_car(w.point_at(s1) + Vector3(0, 0.05, 0), atan2(-t.x, -t.z))
+				main.car.velocity = t * 26.0
+				main.car.boost_time = 0.0
+			elif phase_frames < 30:
+				Game.touch_gas = true
+				Game.touch_move = Vector2(0.8, 0)
+			elif phase_frames < 50:
+				Game.touch_gas = false
+				Game.touch_brake = true
+			elif phase_frames == 50:
+				var spd: float = main.car.forward_speed
+				check("regular brake slows but keeps the drift", main.car.drifting and spd > 8.0 and spd < 25.0,
+					"drifting %s, %.1f m/s" % [main.car.drifting, spd])
+				Game.touch_brake = false
+				var t2: Vector3 = w.tangent_at(s1)
+				place_car(w.point_at(s1) + Vector3(0, 0.05, 0), atan2(-t2.x, -t2.z))
+				main.car.velocity = t2 * 24.0
+			elif phase_frames < 135:
+				Game.touch_gas = true
+				Game.touch_ebrake = true
+				Game.touch_move = Vector2(0.9, 0)
+			elif phase_frames == 135:
+				check("e-brake charges a mini-turbo", main.car.mt_level() >= 1, "level %d (%.1fs)" % [main.car.mt_level(), main.car.mt_charge])
+				Game.touch_ebrake = false
+				Game.touch_move = Vector2.ZERO
+			elif phase_frames == 140:
+				check("releasing the e-brake fires a turbo", main.mini_turbos >= 1 and main.car.boost_time > 0.0,
+					"%d mini-turbos" % main.mini_turbos)
 				idle()
 				place_car(Vector3(0, 0.05, -3), 0.0)  # back to the open yard
 				goto("garage")

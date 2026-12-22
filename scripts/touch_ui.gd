@@ -42,8 +42,11 @@ func _buttons() -> Dictionary:
 	var s := size
 	var b := {}
 	if mode == "car":
-		# One big button: hold to drive, steer while holding to drift.
-		b["gas"] = [Vector2(s.x - 150, s.y - 140), 105.0, "DRIFT", Game.PINK]
+		# Big DRIVE button (hold + steer = drift), plus BRAKE and the
+		# E-BRAKE (hold through a turn, let go for a mini-turbo).
+		b["gas"] = [Vector2(s.x - 140, s.y - 135), 95.0, "DRIVE", Game.PINK]
+		b["ebrake"] = [Vector2(s.x - 330, s.y - 95), 62.0, "E-BRAKE", Color(1.0, 0.6, 0.2)]
+		b["brake"] = [Vector2(s.x - 300, s.y - 245), 48.0, "BRAKE", Color(0.5, 0.75, 1.0)]
 		if action_label != "":
 			b["action"] = [Vector2(s.x - 110, s.y - 320), 52.0, action_label, Color(0.85, 0.85, 0.85)]
 	return b
@@ -94,6 +97,7 @@ func _sync() -> void:
 	var held := _btn_touches.values()
 	Game.touch_gas = "gas" in held
 	Game.touch_ebrake = "ebrake" in held
+	Game.touch_brake = "brake" in held
 	if _joy_index >= 0:
 		var v := ((_joy_pos - _joy_origin) / JOY_RADIUS).limit_length(1.0)
 		if v.length() < DEADZONE:

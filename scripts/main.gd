@@ -99,6 +99,7 @@ func _ready() -> void:
 	car.bounced.connect(_on_bounce)
 	car.turbo.connect(_on_turbo)
 	car.drift_boost.connect(_on_drift_boost)
+	car.mini_turbo.connect(_on_mini_turbo)
 
 	for i in range(RIVALS.size()):
 		var r: CharacterBody3D = CarScript.new()
@@ -196,10 +197,10 @@ void sky() {
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.45, 0.4, 0.7)
-	env.ambient_light_energy = 0.7
+	env.ambient_light_energy = 0.42
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = 1.1
+	env.tonemap_exposure = 1.0
 	env.glow_enabled = true
 	env.glow_intensity = 1.0
 	env.glow_strength = 1.1
@@ -210,10 +211,10 @@ void sky() {
 	env.set_glow_level(5, 0.7)  # wide soft halo around neon
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.26, 0.07, 0.3)
+	env.fog_light_color = Color(0.13, 0.04, 0.2)
 	env.fog_density = 0.0055
 	env.adjustment_enabled = true
-	env.adjustment_contrast = 1.08
+	env.adjustment_contrast = 1.16
 	env.adjustment_saturation = 1.12
 	env.fog_sky_affect = 0.0
 	var we := WorldEnvironment.new()
@@ -792,7 +793,7 @@ void fragment() {
 	float l = dot(c, vec3(0.299, 0.587, 0.114));
 	c *= mix(vec3(0.82, 0.78, 1.18), vec3(1.07, 0.97, 0.9), smoothstep(0.08, 0.7, l));
 	c += vec3(0.07, 0.01, 0.14) * (1.0 - smoothstep(0.0, 0.3, l)) * 0.5;
-	c *= 1.0 - smoothstep(0.12, 0.55, r2) * 0.42;
+	c *= 1.0 - smoothstep(0.08, 0.5, r2) * 0.6;
 	float g = fract(sin(dot(floor(uv * vec2(960.0, 540.0)) + floor(TIME * 24.0) * 7.31, vec2(12.9898, 78.233))) * 43758.5453);
 	c += (g - 0.5) * 0.03;
 	COLOR = vec4(c, 1.0);
@@ -982,6 +983,16 @@ func _on_landed(t: float) -> void:
 		Game.add_planks(n)
 		toast("AIR %.1fs   +%d" % [t, n], 1.6)
 		Sfx.play("chime", -4.0)
+
+
+var mini_turbos := 0
+
+
+func _on_mini_turbo(level: int) -> void:
+	mini_turbos += 1
+	cam.fov += 3.0 + level * 2.0
+	Sfx.play("turbo", -6.0 + level * 2.0)
+	toast(["", "MINI TURBO", "SUPER TURBO!", "ULTRA TURBO!!"][level], 0.9)
 
 
 func _on_drift_boost(charge: float) -> void:
@@ -1255,7 +1266,7 @@ func _process(dt: float) -> void:
 	if driving:
 		touch_ui.set_mode("car")
 		touch_ui.set_action("HOP OUT" if speed < 6.0 and not busy and race_state == "free" else "")
-		help_label.text = "Hold SPACE or W to drive - steer while holding to drift    A/D steer    S brake    E hop out"
+		help_label.text = "W drive (+steer = drift)   S brake   SPACE e-brake: hold in a turn, let go = turbo   E hop out"
 	else:
 		touch_ui.set_mode("foot")
 		touch_ui.set_action("")

@@ -41,6 +41,8 @@ Each mechanic gets a step in `tests/autopilot_test.gd` (or a new test there).
 - [x] Graphics overhaul: custom night sky (stars, haloed moon, pink skyline glow), rain-wet streets with neon smears, lit shopfronts + facade shading + flickering windows, blinking rooftop beacons, glossy car paint with faked neon reflections, sparks, drizzle, wider bloom + colour grade
 - [x] Detail pass: tyres sit on the road (rest height fixed, wheels poke out, contact-patch shadows), lumpy leafy trees with sway + street trees in planters, paved sidewalks, tarmac aggregate/cracks/patches/tyre tracks/manholes/zebra crossings, building ledges/frames/curtains/AC units/gravel roofs + rooftop clutter
 - [x] Drift direction: one-button driving (hold = drive, steer while holding = drift that lasts as long as you hold), drift score with chain multiplier (walls lose it), inside-line APEX BOOST pads on every corner, drift score pays bonus planks, rivals drift the big corners
+- [x] Two brakes: S trail-brake (slows, keeps the slide) and SPACE e-brake (hold through a turn to charge a 3-level mini-turbo, blue/orange/pink sparks, release to fire); smoother drift (blended grip, smoothed yaw)
+- [x] Darker night look: lower ambient, deeper fog, harder vignette; sleek glass towers, neon corner edges and crown lines, glossy windows
 - [x] Art direction: comic ink outlines (cars + towers), toon-shaded paint and foliage, neon tail-light drift trails, signature split-tone grade + vignette + grain (HIGH/ULTRA)
 - [x] Graphics tiers with 1080p render cap + auto-downgrade, Q to cycle
 - [x] First-time onboarding: How to Play panel (touch or keyboard controls + the race/build/upgrade loop), clean opening view

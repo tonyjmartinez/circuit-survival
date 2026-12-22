@@ -11,6 +11,7 @@ signal boosted
 signal bounced
 signal turbo  # player launched off a ramp: free boost
 signal drift_boost(charge: float)  # released a drift held >= 0.5 s
+signal mini_turbo(level: int)       # released a charged e-brake
 
 const MAX_SPEED := 34.0
 const REVERSE_MAX := 10.0
@@ -41,6 +42,9 @@ var air_time := 0.0
 var boost_time := 0.0
 var drift_charge := 0.0
 var drifting := false  # player drift state (one-button model)
+var mt_charge := 0.0
+var _db := 0.0
+var _yaw_rate := 0.0
 var _neutral_t := 0.0
 # Stats (garage upgrades raise these for the player; see apply_upgrades)
 var top_speed := MAX_SPEED
@@ -349,6 +353,10 @@ func _build_audio() -> void:
 	_screech.play()
 
 
+func mt_level() -> int:
+	return 3 if mt_charge >= 2.0 else (2 if mt_charge >= 1.1 else (1 if mt_charge >= 0.5 else 0))
+
+
 ## Neon light trails streaming from the tail lights while drifting.
 func _update_trail(on: bool) -> void:
 	if _trail == null:
@@ -469,19 +477,22 @@ func _inputs() -> Array:
 		# car slides into a drift that keeps going as long as you hold.
 		var steer_in := Game.get_move().x
 		var btn := Game.is_drive()
+		var brk := Game.is_brake()
+		var hand := Game.is_ebrake()
 		var f0 := forward_speed
-		if btn and f0 > 9.0 and absf(steer_in) > 0.25:
+		# Into a drift: drive + steer at speed, trail-brake + steer, or yank the e-brake.
+		if (btn and f0 > 9.0 and absf(steer_in) > 0.25) or (brk and f0 > 12.0 and absf(steer_in) > 0.35) or (hand and f0 > 6.0 and absf(steer_in) > 0.15):
 			drifting = true
 		if drifting:
-			if not btn or f0 < 6.0:
+			if not (btn or brk or hand) or f0 < 5.0:
 				drifting = false
-			elif absf(steer_in) < 0.1:
+			elif absf(steer_in) < 0.1 and not hand:
 				_neutral_t += get_physics_process_delta_time()
 				if _neutral_t > 0.45:
 					drifting = false
 			else:
 				_neutral_t = 0.0
-		return [steer_in, btn, Game.is_brake(), drifting]
+		return [steer_in, btn, brk, drifting, hand]
 	return _ai_inputs()
 
 
@@ -547,6 +558,8 @@ func _physics_process(dt: float) -> void:
 	var gas: bool = inp[1]
 	var braking: bool = inp[2]
 	var ebrake: bool = inp[3]
+	var hand: bool = inp[4] if inp.size() > 4 else false
+	_db = move_toward(_db, 1.0 if ebrake else 0.0, dt * (5.0 if ebrake else 2.5))  # drift blend: no snapping
 	var rate := STEER_RATE if absf(steer_target) > absf(_steer) else STEER_RETURN
 	_steer = move_toward(_steer, steer_target, rate * dt)
 
@@ -580,6 +593,8 @@ func _physics_process(dt: float) -> void:
 		if gas and not braking:
 			var push := accel * (1.0 - pow(clampf(f / vmax, 0.0, 1.0), 2.0))
 			f += push * dt * (1.8 if boost_time > 0.0 else 1.0)
+		elif braking and is_player and ebrake and f > 0.5:
+			f -= BRAKE * 0.6 * dt  # trail-braking: scrub speed, keep the slide
 		elif braking:
 			f -= (BRAKE if f > 0.5 else accel * 0.6) * dt
 		else:
@@ -588,24 +603,39 @@ func _physics_process(dt: float) -> void:
 			f = move_toward(f, vmax, 12.0 * dt)
 		if ebrake and not is_player:
 			f = move_toward(f, 0.0, 2.0 * dt)  # drifting keeps most of your speed
+		if hand:
+			f = move_toward(f, 0.0, 4.0 * dt)  # e-brake bites, rear steps out
 		f = maxf(f, -REVERSE_MAX)
-		var grip := (DRIFT_GRIP if ebrake else GRIP) * grip_mult * (0.75 if offroad else 1.0)
+		var grip := lerpf(GRIP, DRIFT_GRIP * (0.65 if hand else 1.0), _db) * grip_mult * (0.75 if offroad else 1.0)
 		var scrub := minf(absf(l), grip * dt)
 		var l0 := l
 		l = move_toward(l, 0.0, grip * dt)
-		if ebrake:
-			l = clampf(l, -absf(f) * 0.45, absf(f) * 0.45)  # cap slip angle: no spin-outs
+		if _db > 0.05:
+			var cap := absf(f) * (0.45 + (0.12 if hand else 0.0))
+			l = clampf(l, -cap, cap)  # cap slip angle: no spin-outs
 			# Arcade drift: most sideways speed you shed is fed back into forward speed.
-			if f > 0.0:
-				f = minf(f + absf(l0 - l) * 0.75, maxf(f, vmax * 0.9))
+			if f > 0.0 and not hand and not braking:
+				f = minf(f + absf(l0 - l) * 0.75 * _db, maxf(f, vmax * 0.9))
 		elif absf(l) > 3.0:
 			f -= scrub * 0.15 * signf(f)
 		var v2 := maxf(f * f, 1.0)
 		var grip_delta := minf(MAX_STEER, atan(GRIP * grip_mult * 1.05 * WHEELBASE / v2))
 		# Drifting lets you turn about twice as tight as grip allows, not wildly more.
-		var max_delta := minf(MAX_STEER * 0.9, grip_delta * 1.9) if ebrake else grip_delta
-		var yaw_rate := f * tan(_steer * max_delta) / WHEELBASE
-		rotate_y(-yaw_rate * dt)
+		var max_delta := lerpf(grip_delta, minf(MAX_STEER * 0.95, grip_delta * (2.2 if hand else 1.9)), _db)
+		var yaw_target := f * tan(_steer * max_delta) / WHEELBASE
+		_yaw_rate = lerpf(_yaw_rate, yaw_target, 1.0 - exp(-11.0 * dt))  # smooth rotation in/out
+		rotate_y(-_yaw_rate * dt)
+		if is_player:
+			# Mario-Kart style mini-turbo: hold the e-brake through a turn to charge
+			# (blue -> orange -> pink sparks), let go to fire it.
+			if hand and absf(f) > 8.0 and absf(_steer) > 0.2:
+				mt_charge += dt
+			elif not hand and mt_charge > 0.0:
+				var lvl := mt_level()
+				if lvl > 0:
+					boost_time = maxf(boost_time, [0.0, 0.7, 1.2, 1.8][lvl] * nitro)
+					mini_turbo.emit(lvl)
+				mt_charge = 0.0
 		if is_player:
 			if ebrake:
 				if absf(f) > 10.0 and absf(l) > 2.0:
@@ -714,7 +744,12 @@ func _update_visuals(dt: float, f: float, lat_acc: float, long_acc: float, braki
 		s.rotation.x = -_wheel_spin
 	_smoke.emitting = sliding or (boost_time > 0.0 and absf(f) > 5.0)
 	_spark_t = maxf(0.0, _spark_t - dt)
-	_sparks.emitting = _spark_t > 0.0 or (sliding and drift_charge > 1.0 and absf(f) > 10.0)
+	var lvl := mt_level() if is_player else 0
+	if lvl > 0:
+		_sparks.material_override = Game.glow([Color(1, 1, 1), Color(0.3, 0.6, 1.0), Color(1.0, 0.55, 0.15), Color(1.0, 0.3, 0.85)][lvl], 5.0)
+	else:
+		_sparks.material_override = Game.glow(Color(1.0, 0.75, 0.3), 4.0)
+	_sparks.emitting = _spark_t > 0.0 or lvl > 0 or (sliding and drift_charge > 1.0 and absf(f) > 10.0)
 	# Drift smoke shows the charge: white -> cyan (boost ready) -> pink (max).
 	var sc := Color(1, 1, 1, 0.75)
 	if drift_charge >= 1.4:

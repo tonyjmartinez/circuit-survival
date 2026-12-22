@@ -36,6 +36,7 @@ var bouncers: Array = []  # same shape as boosts
 # Written by the touch UI.
 var touch_move := Vector2.ZERO  # x = right, y = forward
 var touch_gas := false
+var touch_brake := false
 var touch_ebrake := false
 
 
@@ -82,12 +83,13 @@ func is_gas() -> bool:
 
 
 func is_brake() -> bool:
-	return Input.is_action_pressed("brake") or touch_move.y < -0.55
+	return Input.is_action_pressed("brake") or touch_brake or touch_move.y < -0.55
 
 
-## The one driving button: Space / W / Up / touch DRIFT all count.
+## Drive button: W / Up / touch DRIVE. Brakes: S (keeps a drift) and the
+## e-brake on Space / Shift (kicks the rear out, charges a mini-turbo).
 func is_drive() -> bool:
-	return Input.is_action_pressed("accel") or Input.is_action_pressed("ebrake") or touch_gas or touch_ebrake
+	return Input.is_action_pressed("accel") or touch_gas
 
 
 func is_ebrake() -> bool:

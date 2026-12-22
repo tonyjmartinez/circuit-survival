@@ -470,7 +470,12 @@ void fragment() {
 	wc = mix(wc, vec3(1.0, 0.45, 0.75), step(0.93, h(cell * 2.3 + tint.a)));  // the odd pink room
 	// Facade: vertical panel seams, darker toward the top.
 	float seam = step(0.96, fract(f.x / 4.8));
-	vec3 base = pow(tint.rgb, vec3(2.2)) * mix(1.15, 0.55, smoothstep(0.0, 70.0, y)) * (1.0 - seam * 0.35);
+	vec3 base = pow(tint.rgb, vec3(2.2)) * mix(0.75, 0.3, smoothstep(0.0, 70.0, y)) * (1.0 - seam * 0.35);
+	// Sleek glass towers: about a third of buildings are dark curtain-wall glass.
+	float sleek = step(0.62, h(vec2(tint.a * 13.0, 4.0)));
+	vec2 fuv = fract(UV * vec2(3.0, 2.0));  // BoxMesh face-local uv
+	float edge = side * (1.0 - step(0.012, fuv.x) * step(fuv.x, 0.988));
+	float crown = side * (1.0 - step(0.006, fuv.y));
 	// Street-level shopfronts: glowing glass with mullions under a neon awning line.
 	float shopzone = 1.0 - step(3.6, y);
 	float bay = fract(f.x / 5.0);
@@ -489,6 +494,10 @@ void fragment() {
 	alb = mix(alb, pow(glass_dark, vec3(2.2)), win * (1.0 - shopzone));
 	alb = mix(alb, base * 1.5, (ledge + frame) * (1.0 - shopzone));
 	alb = mix(alb, vec3(0.18, 0.18, 0.2), ac);
+	// Glass curtain wall: near-black blue glass, thin floor lines.
+	float fl = 1.0 - step(0.05, fract(y / 3.2));
+	vec3 glassw = mix(vec3(0.004, 0.006, 0.014), vec3(0.03, 0.035, 0.06), fl);
+	alb = mix(alb, glassw, sleek * side * (1.0 - shopzone));
 	// Roofs: gravel with vents.
 	float roof = step(0.5, wnorm.y);
 	float grav = h(floor(wpos.xz * 6.0));
@@ -498,8 +507,15 @@ void fragment() {
 	e += pow(shopc, vec3(2.2)) * glass * 0.45 * step(0.3, h(vec2(floor(f.x / 5.0), tint.a))) + pow(shopc, vec3(2.2)) * awning * 1.6;
 	// unlit glass catches a faint pink sky reflection
 	e += vec3(0.05, 0.01, 0.05) * win * (1.0 - lit) * step(4.0, y) * (1.0 - frame);
-	EMISSION = e * side;
-	ROUGHNESS = 0.7;
+	// Glass towers: sparse cool office light, neon corner edges and crown line.
+	vec3 neon = 0.5 + 0.5 * cos(6.2832 * (h(vec2(tint.a, 7.0)) * 0.35 + vec3(0.55, 0.85, 0.15)));
+	e = mix(e, pow(vec3(0.6, 0.8, 1.0), vec3(2.2)) * win * step(0.78, seed) * step(4.0, y) * 0.9, sleek * (1.0 - shopzone));
+	e += pow(neon, vec3(2.2)) * (edge + crown) * 2.6 * step(0.35, h(vec2(tint.a, 2.0)) + sleek);
+	EMISSION = e * max(side, 0.0) + pow(neon, vec3(2.2)) * crown * 0.0;
+	float glossy = max(win * (1.0 - shopzone), sleek * side);
+	ROUGHNESS = mix(0.75, 0.12, glossy);
+	METALLIC = 0.35 * glossy;
+	SPECULAR = mix(0.4, 0.8, glossy);
 }
 """
 	var m := ShaderMaterial.new()
