@@ -78,6 +78,7 @@ var _skid_i := 0
 var _skid_timer := 0.0
 var _audio: AudioStreamPlayer
 static var _paint_shader: Shader
+static var _shadow_mat: ShaderMaterial
 var _road_idx := -1
 var _sparks: CPUParticles3D
 var _spark_t := 0.0
@@ -91,7 +92,7 @@ func _ready() -> void:
 	var shape := BoxShape3D.new()
 	shape.size = Vector3(2.1, 1.2, 4.0)
 	cs.shape = shape
-	cs.position = Vector3(0, 0.85, 0)
+	cs.position = Vector3(0, 0.62, 0)  # box bottom ~at the origin, so tyres meet the road
 	add_child(cs)
 	floor_snap_length = 0.4
 	_build_visuals()
@@ -158,25 +159,43 @@ void fragment() {
 	_ground_fx = Node3D.new()
 	_ground_fx.top_level = true
 	add_child(_ground_fx)
-	Game.ground_quad(_ground_fx, Vector2(2.8, 5.2), Vector3(0, 0.04, 0), Game.blob_material(0.6))
+	if _shadow_mat == null:
+		var ssh := Shader.new()
+		ssh.code = """
+shader_type spatial;
+render_mode unshaded, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
+// Soft body shadow plus four tight, dark contact patches under the tyres.
+float tyre(vec2 p, vec2 c) { vec2 d = (p - c) / vec2(0.3, 0.45); return 1.0 - smoothstep(0.55, 1.0, length(d)); }
+void fragment() {
+	vec2 p = (UV - 0.5) * vec2(3.0, 5.4);
+	vec2 q = abs(p) - vec2(0.95, 2.1);
+	float body = 1.0 - smoothstep(-0.2, 0.55, length(max(q, 0.0)) + min(max(q.x, q.y), 0.0));
+	float t = max(max(tyre(p, vec2(-1.1, -1.35)), tyre(p, vec2(1.1, -1.35))), max(tyre(p, vec2(-1.1, 1.35)), tyre(p, vec2(1.1, 1.35))));
+	ALBEDO = vec3(0.0);
+	ALPHA = clamp(body * 0.55 + t * 0.85, 0.0, 0.92);
+}
+"""
+		_shadow_mat = ShaderMaterial.new()
+		_shadow_mat.shader = ssh
+	Game.ground_quad(_ground_fx, Vector2(3.0, 5.4), Vector3(0, 0.045, 0), _shadow_mat)
 	_glow_mat = Game.pool_material(Color(body_color, 0.3))
 	Game.ground_quad(_ground_fx, Vector2(5.0, 7.0), Vector3(0, 0.05, 0), _glow_mat)
 	if is_player:
 		Game.ground_quad(_ground_fx, Vector2(9.0, 24.0), Vector3(0, 0.06, -14.0), Game.pool_material(Color(0.95, 0.97, 1.0, 0.3), true))
 	# Low-profile wheels with silver spokes.
-	for x in [-0.98, 0.98]:
+	for x in [-1.1, 1.1]:  # tyres poke out past the body so you can see them meet the road
 		for z in [-1.35, 1.35]:
 			var steer_pivot := Node3D.new()
-			steer_pivot.position = Vector3(x, WHEEL_R, z)
+			steer_pivot.position = Vector3(x, WHEEL_R + 0.02, z)
 			add_child(steer_pivot)
 			var spin := Node3D.new()
 			steer_pivot.add_child(spin)
-			var t := Game.cylinder(spin, WHEEL_R, WHEEL_R, 0.36, Vector3.ZERO, tyre, true, 20)
+			var t := Game.cylinder(spin, WHEEL_R, WHEEL_R, 0.44, Vector3.ZERO, tyre, true, 20)
 			t.rotation.z = PI / 2
-			var h := Game.cylinder(spin, 0.28, 0.28, 0.38, Vector3.ZERO, dark, false, 16)
+			var h := Game.cylinder(spin, 0.28, 0.28, 0.46, Vector3.ZERO, dark, false, 16)
 			h.rotation.z = PI / 2
 			for k in range(3):
-				var spoke := Game.box(spin, Vector3(0.39, 0.06, 0.5), Vector3.ZERO, rim)
+				var spoke := Game.box(spin, Vector3(0.47, 0.06, 0.5), Vector3.ZERO, rim)
 				spoke.rotation.x = k * PI / 3.0
 			_all_wheels.append(spin)
 			if z < 0.0:
@@ -542,7 +561,7 @@ func _physics_process(dt: float) -> void:
 		global_position.y = rh[0]
 		velocity.y = 0.0
 		floor_snap_length = 0.0
-	elif was_on_ramp and global_position.y > 0.3:
+	elif was_on_ramp and global_position.y > 0.55:
 		velocity.y = maxf(f * _ramp_slope * 1.25 + 1.5, 3.0)
 		floor_snap_length = 0.0
 		if is_player and f > 8.0:
@@ -588,7 +607,7 @@ func _physics_process(dt: float) -> void:
 			crashed.emit(pre - post)
 
 	# Air time
-	var now_air := not is_on_floor() and not _on_ramp and global_position.y > 0.25
+	var now_air := not is_on_floor() and not _on_ramp and global_position.y > 0.5
 	if now_air:
 		air_time += dt
 	elif airborne:

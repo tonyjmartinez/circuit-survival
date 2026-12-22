@@ -279,6 +279,9 @@ func _physics_process(_dt: float) -> void:
 					"%d sfx, music peak %.2f, %d played" % [Sfx.streams.size(), peak, Sfx.played])
 				check("neon chevron signs mark every street corner", main.world.corner_signs == 12, "%d signs" % main.world.corner_signs)
 				check("lap split shown during the race", main.lap_splits.size() >= 1, str(main.lap_splits))
+				var wb: float = main.car._all_wheels[0].global_position.y - main.car.WHEEL_R
+				check("tyres sit on the road (no floating)", main.car.is_on_floor() and absf(wb) < 0.06, "wheel bottom %.3f" % wb)
+				check("trees planted (park + street)", main.world.trees > 70, "%d trees" % main.world.trees)
 				main.menu.open_pause()
 				var paused_ok: bool = get_tree().paused and main.menu.is_open
 				main.menu._close()

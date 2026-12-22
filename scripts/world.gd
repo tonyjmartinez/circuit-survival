@@ -25,6 +25,7 @@ var _rng := RandomNumberGenerator.new()
 var _keepout: Array = []  # [Vector2 center, radius]
 var corner_signs := 0
 var beacons := 0
+var trees := 0
 
 
 func _ready() -> void:
@@ -189,6 +190,8 @@ func _build_road() -> void:
 	sh.code = """
 shader_type spatial;
 render_mode cull_disabled, specular_schlick_ggx;
+uniform vec2 xw[12];
+uniform vec2 xd[12];
 varying vec3 wpos;
 float hash(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 float noise(vec2 p) {
@@ -198,53 +201,135 @@ float noise(vec2 p) {
 void vertex() { wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
 void fragment() {
 	float u = abs(UV.x - 0.5);
+	float m = UV.y * 14.0;  // metres along the track
 	float grain = noise(wpos.xz * 1.7) * 0.5 + noise(wpos.xz * 0.23) * 0.5;
-	vec3 col = mix(vec3(0.17, 0.17, 0.24), vec3(0.24, 0.24, 0.32), grain);
+	float speck = step(0.82, hash(floor(wpos.xz * 9.0))) * 0.06;  // aggregate in the tarmac
+	vec3 col = mix(vec3(0.15, 0.15, 0.21), vec3(0.27, 0.27, 0.34), grain) + speck;
+	// Patched sections and a crack network.
+	vec2 pc = floor(wpos.xz / vec2(3.5, 5.0));
+	float patch = step(0.92, hash(pc));
+	col = mix(col, col * vec3(0.8, 0.82, 0.92), patch);
+	float crack = 1.0 - smoothstep(0.0, 0.012, abs(noise(wpos.xz * 0.55) - 0.5));
+	crack *= step(0.55, noise(wpos.xz * 0.11 + 7.0));
+	col *= 1.0 - crack * 0.55;
+	// Darker, polished tyre tracks in each lane.
+	float du = abs(u - 0.213);
+	float tracks = 1.0 - smoothstep(0.012, 0.04, abs(du - 0.05));
+	col *= 1.0 - tracks * 0.3;
+	// Paint (slightly worn).
+	float wear = 0.72 + 0.28 * noise(wpos.xz * 2.5);
 	float edge = step(0.41, u) * (1.0 - step(0.43, u));
 	float center = (1.0 - step(0.008, u)) * step(fract(UV.y * 2.5), 0.5);
 	float curb = step(0.44, u);
 	vec3 cc = mix(vec3(1.0, 0.3, 0.6), vec3(1.0), step(0.5, fract(UV.y * 4.0)));
-	col = mix(col, vec3(0.4, 1.0, 1.0), edge);
-	col = mix(col, vec3(1.0, 0.85, 0.3), center);
+	// Zebra crossings before each corner.
+	float zebra = 0.0;
+	for (int i = 0; i < 12; i++) {
+		vec2 rel = wpos.xz - xw[i];
+		float along = dot(rel, xd[i]);
+		float across = dot(rel, vec2(-xd[i].y, xd[i].x));
+		zebra = max(zebra, step(abs(along), 1.7) * step(abs(across), 6.3) * step(0.5, fract(across / 1.1)));
+	}
+	// Manhole covers now and then.
+	float cell = floor(m / 34.0);
+	vec2 mh = vec2((u - 0.12) * 16.4, m - (cell * 34.0 + 17.0));
+	float hole = step(hash(vec2(cell, 3.0)), 0.6) * (1.0 - step(0.5, length(mh)));
+	float hole_ring = hole * step(0.42, length(mh));
+	float hole_grid = hole * step(0.5, fract(mh.x * 4.0 + mh.y * 4.0));
+	col = mix(col, vec3(0.13, 0.13, 0.16) + hole_grid * 0.05, hole);
+	col *= 1.0 - hole_ring * 0.5;
+	col = mix(col, vec3(0.4, 1.0, 1.0), edge * wear);
+	col = mix(col, vec3(1.0, 0.85, 0.3), center * wear);
+	col = mix(col, vec3(0.85, 0.85, 0.9), zebra * wear * (1.0 - curb));
 	col = mix(col, cc, curb);
 	// Rain-wet asphalt: puddles + a view-angle sheen tinted like the neon sky.
 	float puddle = smoothstep(0.5, 0.72, noise(wpos.xz * 0.07) * 0.75 + noise(wpos.xz * 0.4) * 0.25);
 	float asphalt = 1.0 - max(curb, max(edge, center));
 	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 2.0);
-	// Streaky vertical-ish smears like neon reflected in wet tarmac.
 	float smear = noise(vec2(wpos.x * 0.9, wpos.z * 0.12)) * noise(vec2(wpos.x * 0.12, wpos.z * 0.9));
 	vec3 refl = mix(vec3(0.75, 0.15, 0.6), vec3(0.15, 0.7, 1.0), noise(wpos.xz * 0.015));
 	ALBEDO = pow(col, vec3(2.2)) * (1.0 - puddle * 0.45 * asphalt);
-	EMISSION = pow(vec3(0.4, 1.0, 1.0), vec3(2.2)) * edge * 1.6 + pow(vec3(1.0, 0.85, 0.3), vec3(2.2)) * center * 1.2 + pow(cc, vec3(2.2)) * curb * 0.35;
-	EMISSION += pow(refl, vec3(2.2)) * fres * asphalt * (0.1 + puddle * (0.5 + 1.6 * smear));
-	ROUGHNESS = mix(0.85, 0.12, puddle * asphalt);
-	METALLIC = 0.0;
+	EMISSION = pow(vec3(0.4, 1.0, 1.0), vec3(2.2)) * edge * 1.6 * wear + pow(vec3(1.0, 0.85, 0.3), vec3(2.2)) * center * 1.2 * wear + pow(cc, vec3(2.2)) * curb * 0.35;
+	EMISSION += pow(refl, vec3(2.2)) * fres * asphalt * (0.1 + puddle * (0.5 + 1.6 * smear) + tracks * 0.15);
+	ROUGHNESS = mix(0.85, 0.12, max(puddle, tracks * 0.5) * asphalt);
 	SPECULAR = 0.5 + 0.4 * puddle;
 }
 """
 	var m := ShaderMaterial.new()
 	m.shader = sh
+	var xw := PackedVector2Array()
+	var xd := PackedVector2Array()
+	var nc := LOOP_CTRL.size()
+	for i in range(nc):
+		var c: Vector2 = LOOP_CTRL[i]
+		var din: Vector2 = (c - LOOP_CTRL[(i - 1 + nc) % nc]).normalized()
+		xw.append(c - din * (CORNER_R + 5.0))
+		xd.append(din)
+	m.set_shader_parameter("xw", xw)
+	m.set_shader_parameter("xd", xd)
+	var half := ROAD_WIDTH / 2.0 + 1.2
+	_ribbon(-half, half, 0.03, m)
+	# Paved sidewalks either side, flush so cars roll over them cleanly.
+	var walk := ShaderMaterial.new()
+	var wsh := Shader.new()
+	wsh.code = """
+shader_type spatial;
+render_mode cull_disabled;
+varying vec3 wpos;
+float hash(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+float noise(vec2 p) {
+	vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+void vertex() { wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
+void fragment() {
+	vec2 t = wpos.xz / 1.1;
+	vec2 g = abs(fract(t) - 0.5);
+	float grout = step(0.46, max(g.x, g.y));
+	float tone = hash(floor(t));
+	vec3 col = mix(vec3(0.5, 0.47, 0.55), vec3(0.62, 0.59, 0.66), tone) * (0.85 + 0.15 * noise(wpos.xz * 3.0));
+	col *= 1.0 - grout * 0.45;
+	col *= 1.0 - 0.25 * smoothstep(0.6, 0.8, noise(wpos.xz * 0.3));  // stains
+	float kerb = step(0.9, UV.x);  // concrete kerb next to the road
+	col = mix(col, vec3(0.55, 0.54, 0.58), kerb);
+	float wet = smoothstep(0.55, 0.8, noise(wpos.xz * 0.09));
+	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 2.5);
+	ALBEDO = pow(col, vec3(2.2));
+	EMISSION = pow(col, vec3(2.2)) * 0.07 + pow(vec3(0.6, 0.2, 0.6), vec3(2.2)) * fres * (0.1 + 0.4 * wet);
+	ROUGHNESS = mix(0.9, 0.2, wet);
+}
+"""
+	walk.shader = wsh
+	_ribbon(half, half + 3.4, 0.035, walk, true)
+	_ribbon(-half - 3.4, -half, 0.035, walk)
+
+
+## A strip following the track between two signed offsets across it.
+## UV.x runs 0 (offset a) -> 1 (offset b); UV.y = metres along / ROAD_WIDTH.
+## `flip_u` makes UV.x = 1 at the road side for the left sidewalk.
+func _ribbon(a: float, b: float, y: float, material: Material, flip_u := false) -> void:
 	var p := _loop2.duplicate()
 	p.append(_loop2[0])
 	var n := p.size()
+	var m2 := _loop2.size()
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var half := ROAD_WIDTH / 2.0 + 1.2
 	var dist := 0.0
 	var prev_l := Vector3.ZERO
 	var prev_r := Vector3.ZERO
 	var prev_v := 0.0
+	var ua := 1.0 if flip_u else 0.0
+	var ub := 0.0 if flip_u else 1.0
 	for i in range(n):
-		var m2 := _loop2.size()
 		var t := (_loop2[(i + 1) % m2] - _loop2[(i - 1 + m2) % m2]).normalized()
 		var perp := Vector2(-t.y, t.x)
 		if i > 0:
 			dist += p[i].distance_to(p[i - 1])
-		var l := Vector3(p[i].x + perp.x * half, 0.03, p[i].y + perp.y * half)
-		var r := Vector3(p[i].x - perp.x * half, 0.03, p[i].y - perp.y * half)
+		var l := Vector3(p[i].x + perp.x * b, y, p[i].y + perp.y * b)
+		var r := Vector3(p[i].x + perp.x * a, y, p[i].y + perp.y * a)
 		var v := dist / ROAD_WIDTH
 		if i > 0:
-			for q in [[prev_l, 0.0, prev_v], [prev_r, 1.0, prev_v], [l, 0.0, v], [prev_r, 1.0, prev_v], [r, 1.0, v], [l, 0.0, v]]:
+			for q in [[prev_l, ub, prev_v], [prev_r, ua, prev_v], [l, ub, v], [prev_r, ua, prev_v], [r, ua, v], [l, ub, v]]:
 				st.set_normal(Vector3.UP)
 				st.set_uv(Vector2(q[1], q[2]))
 				st.add_vertex(q[0])
@@ -253,7 +338,7 @@ void fragment() {
 		prev_v = v
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
-	mi.material_override = m
+	mi.material_override = material
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
 
@@ -370,9 +455,26 @@ void fragment() {
 	float awning = step(3.0, y) * (1.0 - step(3.35, y));
 	vec3 shopc = 0.5 + 0.5 * cos(6.2832 * (h(vec2(floor(f.x / 5.0), tint.a * 31.0)) + vec3(0.0, 0.33, 0.67)));
 	shopc = mix(shopc, vec3(1.0, 0.85, 0.65), 0.55);  // mostly warm shop light, a hint of colour
-	ALBEDO = base * (1.0 - win * 0.6 * (1.0 - shopzone));
-	vec3 e = pow(wc, vec3(2.2)) * win * lit * step(4.0, y) * 1.3;
+	// Floor ledges, window frames, AC boxes, curtains and interior falloff.
+	float ledge = 1.0 - step(0.06, l.y);
+	float frame = win * (1.0 - step(0.22, l.x) * step(l.x, 0.78) * step(0.32, l.y) * step(l.y, 0.74));
+	float ac = step(h(cell + 9.0), 0.12) * step(0.55, l.x) * step(l.x, 0.8) * step(0.08, l.y) * step(l.y, 0.24) * step(4.0, y);
+	float curtain = step(h(cell + 5.0), 0.35) * step(0.5 + 0.2 * h(cell + 6.0), l.x);
+	float interior = (0.55 + 0.45 * smoothstep(0.3, 0.75, l.y)) * (1.0 - curtain * 0.55);
+	vec3 glass_dark = mix(vec3(0.02, 0.025, 0.06), vec3(0.1, 0.06, 0.18), l.y);
+	vec3 alb = base;
+	alb = mix(alb, pow(glass_dark, vec3(2.2)), win * (1.0 - shopzone));
+	alb = mix(alb, base * 1.5, (ledge + frame) * (1.0 - shopzone));
+	alb = mix(alb, vec3(0.18, 0.18, 0.2), ac);
+	// Roofs: gravel with vents.
+	float roof = step(0.5, wnorm.y);
+	float grav = h(floor(wpos.xz * 6.0));
+	alb = mix(alb, vec3(0.05, 0.05, 0.06) * (0.7 + 0.6 * grav), roof);
+	ALBEDO = alb;
+	vec3 e = pow(wc, vec3(2.2)) * win * lit * step(4.0, y) * 1.3 * interior * (1.0 - frame);
 	e += pow(shopc, vec3(2.2)) * glass * 0.45 * step(0.3, h(vec2(floor(f.x / 5.0), tint.a))) + pow(shopc, vec3(2.2)) * awning * 1.6;
+	// unlit glass catches a faint pink sky reflection
+	e += vec3(0.05, 0.01, 0.05) * win * (1.0 - lit) * step(4.0, y) * (1.0 - frame);
 	EMISSION = e * side;
 	ROUGHNESS = 0.7;
 }
@@ -448,6 +550,18 @@ func _build_city() -> void:
 	add_child(mmi)
 	for k in signs.keys():
 		_multimesh(BoxMesh.new(), signs[k], Game.glow(NEON[k], 3.5), false)
+	# Rooftop clutter: AC units, water tanks, stair huts (one draw call).
+	var junk: Array[Transform3D] = []
+	for tw in towers:
+		var xf: Transform3D = tw[0]
+		var sc: Vector3 = xf.basis.get_scale()
+		var rb := xf.basis.orthonormalized()
+		for k in range(_rng.randi_range(1, 3)):
+			var lx := _rng.randf_range(-0.35, 0.35) * sc.x
+			var lz := _rng.randf_range(-0.35, 0.35) * sc.z
+			var bs := Vector3(_rng.randf_range(0.8, 2.2), _rng.randf_range(0.6, 2.0), _rng.randf_range(0.8, 2.2))
+			junk.append(Transform3D(rb * Basis.from_scale(bs), xf.origin + rb * Vector3(lx, sc.y * 0.5 + bs.y * 0.5, lz)))
+	_multimesh(BoxMesh.new(), junk, Game.mat(Color(0.3, 0.29, 0.34)), false)
 	# Blinking red aircraft beacons on the tall towers (one draw call).
 	var tops: Array[Transform3D] = []
 	for tw in towers:
@@ -564,35 +678,147 @@ func _build_corner_signs() -> void:
 
 
 func _build_trees() -> void:
-	var leaves_a: Array[Transform3D] = []
-	var leaves_b: Array[Transform3D] = []
+	# Each tree = tapered trunk + 3-4 lumpy canopy clumps with leaf shading and
+	# a hint of neon rim light. Park trees fill the infield; street trees in
+	# planters line the sidewalks. Three draw calls for the whole forest.
+	var clumps: Array[Transform3D] = []
+	var tints: Array[Color] = []
 	var trunks: Array[Transform3D] = []
+	var planters: Array[Transform3D] = []
+	var spots: Array = []  # [Vector2, scale, street?]
 	var tries := 0
-	while trunks.size() < 60 and tries < 4000:
+	while spots.size() < 70 and tries < 5000:
 		tries += 1
 		var p := Vector2(_rng.randf_range(-110, 110), _rng.randf_range(-230, -60))  # infield park
-		if not _clear(p, 3.0):
-			continue
-		var s := _rng.randf_range(0.8, 1.6)
-		trunks.append(Transform3D(Basis.from_scale(Vector3(s, s, s)), Vector3(p.x, 1.0 * s, p.y)))
-		var xf := Transform3D(Basis.from_scale(Vector3(s, s * 0.95, s)), Vector3(p.x, 3.2 * s, p.y))
-		if _rng.randf() < 0.5:
-			leaves_a.append(xf)
-		else:
-			leaves_b.append(xf)
+		if _clear(p, 3.0):
+			spots.append([p, _rng.randf_range(0.85, 1.5), false])
+	var n := _loop2.size()
+	for i in range(8, n, 11):
+		var t := (_loop2[(i + 1) % n] - _loop2[(i - 1 + n) % n]).normalized()
+		var perp := Vector2(-t.y, t.x)
+		for side in [-1.0, 1.0]:
+			var c: Vector2 = _loop2[i] + perp * side * (ROAD_WIDTH * 0.5 + 1.2 + 2.3)
+			if road_distance(Vector3(c.x, 0, c.y)) < ROAD_WIDTH * 0.5 + 3.0:
+				continue
+			if c.distance_to(START_LINE_2D) < 40.0 or c.distance_to(Vector2(-35, -54)) < 20.0:
+				continue
+			var near_corner := false
+			for k in LOOP_CTRL:
+				if c.distance_to(k) < 24.0:
+					near_corner = true
+			var blocked := near_corner
+			for k in _keepout:
+				if c.distance_to(k[0]) < k[1] + 2.0:
+					blocked = true
+			if not blocked:
+				spots.append([c, _rng.randf_range(0.7, 0.95), true])
+	for sp in spots:
+		var p: Vector2 = sp[0]
+		var sc: float = sp[1]
+		var yaw := _rng.randf() * TAU
+		trunks.append(Transform3D(Basis(Vector3.UP, yaw) * Basis.from_scale(Vector3(sc, sc * _rng.randf_range(0.9, 1.2), sc)), Vector3(p.x, 1.25 * sc, p.y)))
+		var base := Color(0.3, 0.62, 0.5).lerp(Color(0.38, 0.5, 0.75), _rng.randf()).lerp(Color(0.55, 0.65, 0.38), _rng.randf() * 0.4)
+		var k := _rng.randi_range(3, 4)
+		for j in range(k):
+			var a := yaw + j * TAU / k + _rng.randf_range(-0.4, 0.4)
+			var off := Vector3(cos(a), 0, sin(a)) * _rng.randf_range(0.5, 0.95) * sc
+			var cs := _rng.randf_range(0.65, 0.9) * sc
+			var hy := (3.0 + _rng.randf_range(-0.2, 0.6)) * sc
+			if j == 0:
+				off = Vector3.ZERO
+				cs = sc
+				hy = 3.6 * sc
+			clumps.append(Transform3D(Basis(Vector3.UP, _rng.randf() * TAU) * Basis.from_scale(Vector3(cs, cs * 0.85, cs)), Vector3(p.x, hy, p.y) + off))
+			tints.append(Color(base.r * _rng.randf_range(0.9, 1.1), base.g * _rng.randf_range(0.9, 1.1), base.b, _rng.randf()))
+		if sp[2]:
+			planters.append(Transform3D(Basis(Vector3.UP, atan2(p.x, p.y)), Vector3(p.x, 0.12, p.y)))
+			var body := StaticBody3D.new()
+			var cshape := CollisionShape3D.new()
+			var cyl := CylinderShape3D.new()
+			cyl.radius = 0.35
+			cyl.height = 3.0
+			cshape.shape = cyl
+			body.position = Vector3(p.x, 1.5, p.y)
+			body.add_child(cshape)
+			add_child(body)
+	var leaf_sh := Shader.new()
+	leaf_sh.code = """
+shader_type spatial;
+render_mode diffuse_lambert_wrap;
+varying flat vec4 cd;
+varying vec3 wp;
+varying vec3 lp;
+float h3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float n3(vec3 x) {
+	vec3 i = floor(x); vec3 f = fract(x); f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(mix(h3(i), h3(i + vec3(1,0,0)), f.x), mix(h3(i + vec3(0,1,0)), h3(i + vec3(1,1,0)), f.x), f.y),
+		mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + vec3(1,1,1)), f.x), f.y), f.z);
+}
+void vertex() {
+	cd = INSTANCE_CUSTOM;
+	lp = VERTEX;
+	float d = n3(VERTEX * 1.6 + cd.a * 13.0) * 0.7 + n3(VERTEX * 4.0 + cd.a * 7.0) * 0.3;
+	VERTEX += NORMAL * (d - 0.45) * 0.75;
+	// gentle sway
+	VERTEX.x += sin(TIME * 1.3 + cd.a * 30.0) * 0.04 * max(VERTEX.y, 0.0);
+	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+void fragment() {
+	float leaves = n3(wp * 3.2) * 0.6 + n3(wp * 7.5) * 0.4;
+	float gaps = smoothstep(0.35, 0.15, leaves);
+	vec3 c = cd.rgb * mix(0.55, 1.2, leaves) * (1.0 - gaps * 0.45);
+	c *= mix(0.6, 1.15, smoothstep(-1.2, 1.4, lp.y));  // darker underneath
+	ALBEDO = pow(c, vec3(2.2));
+	float rim = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
+	EMISSION = pow(vec3(0.85, 0.3, 0.7), vec3(2.2)) * rim * 0.6 + pow(c, vec3(2.2)) * 0.35;
+	ROUGHNESS = 0.95;
+}
+"""
+	var leaf_m := ShaderMaterial.new()
+	leaf_m.shader = leaf_sh
 	var ball := SphereMesh.new()
 	ball.radius = 1.9
 	ball.height = 3.6
-	ball.radial_segments = 12
+	ball.radial_segments = 11
 	ball.rings = 6
-	_multimesh(ball, leaves_a, Game.mat(Color(0.25, 0.5, 0.4)), true)
-	_multimesh(ball, leaves_b, Game.mat(Color(0.3, 0.45, 0.55)), true)
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	mm.mesh = ball
+	mm.instance_count = clumps.size()
+	for i in range(clumps.size()):
+		mm.set_instance_transform(i, clumps[i])
+		mm.set_instance_custom_data(i, tints[i])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.material_override = leaf_m
+	add_child(mmi)
+	var bark_sh := Shader.new()
+	bark_sh.code = """
+shader_type spatial;
+varying vec3 lp;
+float hash(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+void vertex() { lp = VERTEX; }
+void fragment() {
+	float a = atan(lp.z, lp.x) * 6.0;
+	float ridge = abs(fract(a + hash(vec2(floor(lp.y * 3.0), 1.0)) * 0.6) - 0.5);
+	vec3 c = mix(vec3(0.2, 0.13, 0.1), vec3(0.42, 0.3, 0.22), smoothstep(0.05, 0.4, ridge));
+	ALBEDO = pow(c, vec3(2.2));
+	ROUGHNESS = 1.0;
+}
+"""
+	var bark := ShaderMaterial.new()
+	bark.shader = bark_sh
 	var trunk := CylinderMesh.new()
-	trunk.top_radius = 0.22
+	trunk.top_radius = 0.14
 	trunk.bottom_radius = 0.3
-	trunk.height = 2.0
-	trunk.radial_segments = 6
-	_multimesh(trunk, trunks, Game.mat(Color(0.55, 0.38, 0.25)), true)
+	trunk.height = 2.5
+	trunk.radial_segments = 8
+	_multimesh(trunk, trunks, bark, false)
+	var planter := BoxMesh.new()
+	planter.size = Vector3(1.6, 0.24, 1.6)
+	_multimesh(planter, planters, Game.mat(Color(0.42, 0.4, 0.46)), false)
+	trees = spots.size()
 
 
 func _build_clouds() -> void:

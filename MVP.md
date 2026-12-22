@@ -39,6 +39,7 @@ Each mechanic gets a step in `tests/autopilot_test.gd` (or a new test there).
 - [x] Realistic engine: quiet harmonic hum, louder only under hard acceleration; soft car-to-car nudges with a muffled thud
 - [x] Polish: neon chevron signs at every corner, speed streaks, lap splits + FINAL LAP callout, results card, R / auto reset-to-track when stuck or lost
 - [x] Graphics overhaul: custom night sky (stars, haloed moon, pink skyline glow), rain-wet streets with neon smears, lit shopfronts + facade shading + flickering windows, blinking rooftop beacons, glossy car paint with faked neon reflections, sparks, drizzle, wider bloom + colour grade
+- [x] Detail pass: tyres sit on the road (rest height fixed, wheels poke out, contact-patch shadows), lumpy leafy trees with sway + street trees in planters, paved sidewalks, tarmac aggregate/cracks/patches/tyre tracks/manholes/zebra crossings, building ledges/frames/curtains/AC units/gravel roofs + rooftop clutter
 - [x] Graphics tiers with 1080p render cap + auto-downgrade, Q to cycle
 - [x] First-time onboarding: How to Play panel (touch or keyboard controls + the race/build/upgrade loop), clean opening view
 - [ ] Guided first-race tutorial prompts (nice-to-have)
