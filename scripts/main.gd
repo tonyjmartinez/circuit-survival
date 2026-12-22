@@ -10,11 +10,13 @@ const CarScript := preload("res://scripts/car.gd")
 const PlayerScript := preload("res://scripts/player.gd")
 const CamScript := preload("res://scripts/chase_camera.gd")
 const TouchUIScript := preload("res://scripts/touch_ui.gd")
+const MenuScript := preload("res://scripts/menu.gd")
+var menu: CanvasLayer
 
 const LAPS := 2
 const REWARDS := [8, 5, 3, 2]
 const PLACE_NAMES := ["1st", "2nd", "3rd", "4th"]
-const HOME_SPAWN := Vector3(0, 0.05, -3)
+const HOME_SPAWN := Vector3(0, 0.05, -11)  # clear of the garage plates so the opening view is clean
 const START_BOX := Rect2(-58, -42.5, 28.5, 14)   # x, z, w, d (on the road behind the line)
 const GRID := [Vector2(-38, -33.4), Vector2(-38, -38.4), Vector2(-45, -33.5), Vector2(-45, -38.5)]  # last = player
 const RIVALS := [["Rosie", Game.PINK, 0.9], ["Skye", Game.BLUE, 0.86], ["Minty", Game.MINT, 0.82]]
@@ -115,6 +117,10 @@ func _ready() -> void:
 	cam.current = true
 	cam.snap()
 	_build_streaks()
+	menu = MenuScript.new()
+	add_child(menu)
+	if not Game.skip_title:
+		menu.show_title.call_deferred()
 
 	door_marker = MeshInstance3D.new()
 	var tm := TorusMesh.new()
@@ -855,8 +861,11 @@ func _make_label(parent: Node, font_size: int, color: Color, align: HorizontalAl
 	return l
 
 
+var hud: CanvasLayer
+
+
 func _build_hud() -> void:
-	var hud := CanvasLayer.new()
+	hud = CanvasLayer.new()
 	add_child(hud)
 	var root := Control.new()
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)

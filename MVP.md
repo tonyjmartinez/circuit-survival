@@ -39,12 +39,14 @@ Each mechanic gets a step in `tests/autopilot_test.gd` (or a new test there).
 - [x] Realistic engine: quiet harmonic hum, louder only under hard acceleration; soft car-to-car nudges with a muffled thud
 - [x] Polish: neon chevron signs at every corner, speed streaks, lap splits + FINAL LAP callout, results card, R / auto reset-to-track when stuck or lost
 - [x] Graphics tiers with 1080p render cap + auto-downgrade, Q to cycle
-- [ ] First-time onboarding beyond the hints
-- [ ] Simple title/pause menu with reset progress (beyond F9)
+- [x] First-time onboarding: How to Play panel (touch or keyboard controls + the race/build/upgrade loop), clean opening view
+- [ ] Guided first-race tutorial prompts (nice-to-have)
+- [x] Title screen + pause menu (Esc / P / II button): play/resume, how to play, music, graphics tier, reset progress (double-confirm)
 
 ## Shipping
 - [x] Public web build on Cloudflare (`circuit-survival.ajosephmartinez.workers.dev`)
 - [x] Debug APK build
+- [x] Link previews when shared: page description + og/twitter image (share.png)
 - [x] One-command verify script (parse, autopilot loop, perf draw-call budget, web + Android export, web smoke, screenshots); `quick` mode for fast loops
 - [ ] Release-signed APK with a persistent keystore (needs Tony: keep a key safe)
 - [ ] Worker serving `main` after merge (needs Tony: merge, then set `GIT_REF=main`)

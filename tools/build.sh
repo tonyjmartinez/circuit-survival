@@ -16,6 +16,7 @@ if [[ "$what" == web || "$what" == all ]]; then
   cp build/web/* dist/web/
   rm dist/web/index.wasm
   gzip -9 -n -c build/web/index.wasm > dist/web/index.wasm.gz
+  cp tools/share.png dist/web/share.png   # link-preview image (og:image)
   ls -la dist/web
 fi
 

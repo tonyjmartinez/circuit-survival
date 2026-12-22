@@ -39,6 +39,9 @@ var touch_gas := false
 var touch_ebrake := false
 
 
+var skip_title := false  # tests/bench set this to boot straight into play
+
+
 func _ready() -> void:
 	_setup_inputs()
 	load_game()

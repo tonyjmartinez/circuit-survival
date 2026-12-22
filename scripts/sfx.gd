@@ -20,6 +20,7 @@ var played := 0  # for tests
 
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS  # music keeps playing on title/pause
 	_rng.seed = 7
 	if not InputMap.has_action("toggle_music"):
 		InputMap.add_action("toggle_music")

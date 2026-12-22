@@ -25,6 +25,7 @@ func _ready() -> void:
 	Game.reset_progress()
 	for id in ["boost_park", "ramp_small", "ramp_big", "bounce_park", "boost_track", "jump_track", "jump_track2", "boost_track2"]:
 		Game.built[id] = true
+	Game.skip_title = true
 	main = load("res://main.tscn").instantiate()
 	add_child(main)
 

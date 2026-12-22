@@ -7,6 +7,7 @@ var out_dir := "user://shots"
 var frame := 0
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS  # keep stepping while the menu pauses the game
 	var args := OS.get_cmdline_user_args()
 	if args.size() > 0:
 		out_dir = args[0]
@@ -17,6 +18,7 @@ func _ready() -> void:
 	Game.built["boost_park"] = true
 	Game.built["ramp_small"] = true
 	Game.built["bounce_park"] = true
+	Game.skip_title = true
 	main = load("res://main.tscn").instantiate()
 	add_child(main)
 
@@ -32,7 +34,7 @@ func _physics_process(_dt: float) -> void:
 	frame += 1
 	match frame:
 		20:
-			place(Vector3(0, 0.05, -3), 0.0)
+			place(Vector3(0, 0.05, -11), 0.0)
 		60:
 			shot("home")
 			main.start_race()
@@ -45,6 +47,11 @@ func _physics_process(_dt: float) -> void:
 			place(Vector3(50, 0.05, -48), 0.0)  # approaching a street corner
 		215:
 			shot("corner")
+			main.race_label.text = ""
+			main.menu.show_title()
+		225:
+			shot("title")
+			main.menu._close()
 			place(Vector3(-18, 0.05, 5), PI / 2)
 			main.car.velocity = Vector3(-30, 0, 0)
 		251:

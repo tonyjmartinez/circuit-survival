@@ -24,6 +24,7 @@ var planks_before := 0
 
 func _ready() -> void:
 	Game.reset_progress()
+	Game.skip_title = true
 	main = load("res://main.tscn").instantiate()
 	add_child(main)
 	if not ("car" in main):
@@ -278,6 +279,10 @@ func _physics_process(_dt: float) -> void:
 					"%d sfx, music peak %.2f, %d played" % [Sfx.streams.size(), peak, Sfx.played])
 				check("neon chevron signs mark every street corner", main.world.corner_signs == 12, "%d signs" % main.world.corner_signs)
 				check("lap split shown during the race", main.lap_splits.size() >= 1, str(main.lap_splits))
+				main.menu.open_pause()
+				var paused_ok: bool = get_tree().paused and main.menu.is_open
+				main.menu._close()
+				check("pause menu pauses and resumes the game", paused_ok and not get_tree().paused)
 				main.respawn_car()
 				var ri: int = main.world.nearest_index(main.car.global_position)
 				var on_road: bool = main.car.global_position.distance_to(main.world.point_at(ri)) < 1.5
