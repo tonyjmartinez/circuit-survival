@@ -23,6 +23,7 @@ var start_idx := 0
 var _loop2 := PackedVector2Array()
 var _rng := RandomNumberGenerator.new()
 var _keepout: Array = []  # [Vector2 center, radius]
+var corner_signs := 0
 
 
 func _ready() -> void:
@@ -38,6 +39,7 @@ func _ready() -> void:
 	_build_start()
 	_build_city()
 	_build_lamps()
+	_build_corner_signs()
 	_build_trees()
 	_build_walls()
 
@@ -444,6 +446,55 @@ func _build_lamps() -> void:
 	var quad := PlaneMesh.new()
 	quad.size = Vector2(13, 13)
 	_multimesh(quad, pools, Game.pool_material(Color(1.0, 0.8, 0.55, 0.35)), false)
+
+
+func _build_corner_signs() -> void:
+	# Neon chevron boards on the outside of every street corner, facing the
+	# traffic coming in, pointing the way the road turns.
+	var boards := Node3D.new()
+	add_child(boards)
+	var dark := Game.mat(Color(0.1, 0.08, 0.16))
+	var pole := Game.mat(Color(0.3, 0.3, 0.38))
+	var n := LOOP_CTRL.size()
+	for i in range(n):
+		var p: Vector2 = LOOP_CTRL[(i - 1 + n) % n]
+		var c: Vector2 = LOOP_CTRL[i]
+		var q: Vector2 = LOOP_CTRL[(i + 1) % n]
+		var din := (c - p).normalized()
+		var dout := (q - c).normalized()
+		var out := (din - dout).normalized()  # away from the inside of the turn
+		var at := c + out * 7.5
+		var right_turn := Vector2(-din.y, din.x).dot(dout) > 0.0  # viewer's right = (-fz, fx)
+		var col: Color = Color(1.0, 0.3, 0.65) if right_turn else Color(0.3, 0.95, 1.0)
+		var holder := Node3D.new()
+		holder.position = Vector3(at.x, 0, at.y)
+		holder.rotation.y = atan2(-din.x, -din.y)  # local +z faces the incoming car
+		holder.scale = Vector3.ONE * 1.4
+		boards.add_child(holder)
+		Game.box(holder, Vector3(6.4, 2.0, 0.25), Vector3(0, 2.6, 0), dark)
+		Game.box(holder, Vector3(6.6, 0.12, 0.3), Vector3(0, 3.65, 0), Game.glow(col, 2.5))
+		Game.box(holder, Vector3(6.6, 0.12, 0.3), Vector3(0, 1.55, 0), Game.glow(col, 2.5))
+		for x in [-2.6, 2.6]:
+			Game.box(holder, Vector3(0.2, 1.6, 0.2), Vector3(x, 0.8, 0), pole)
+		var t := Label3D.new()
+		t.text = ">>>" if right_turn else "<<<"
+		t.font_size = 150
+		t.pixel_size = 0.012
+		t.outline_size = 0
+		t.modulate = Color(col.r * 2.2, col.g * 2.2, col.b * 2.2)
+		t.position = Vector3(0, 2.6, 0.15)
+		t.visibility_range_end = 180.0
+		holder.add_child(t)
+		var body := StaticBody3D.new()
+		var cs := CollisionShape3D.new()
+		var shape := BoxShape3D.new()
+		shape.size = Vector3(6.4, 3.8, 0.5)
+		cs.shape = shape
+		cs.position = Vector3(0, 1.9, 0)
+		body.add_child(cs)
+		holder.add_child(body)
+		corner_signs += 1
+	Game.bake(boards)
 
 
 func _build_trees() -> void:

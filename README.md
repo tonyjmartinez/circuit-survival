@@ -18,6 +18,7 @@ planks, build ramps and boost pads, then launch off what you built.
 Progress saves automatically (`user://save_v3.json`, IndexedDB on web).
 
 ## Controls
+R resets the car onto the track (also automatic mid-race if you're stuck or far off-road).
 | | Keyboard | Touch (landscape) |
 |---|---|---|
 | Steer / walk | A/D (WASD on foot) | Left thumb stick |

@@ -276,6 +276,13 @@ func _physics_process(_dt: float) -> void:
 				check("sound: effects built, music loop rendered, gameplay plays sounds",
 					Sfx.streams.size() >= 12 and Sfx.music.stream != null and peak > 0.2 and peak < 1.0 and Sfx.played > 10,
 					"%d sfx, music peak %.2f, %d played" % [Sfx.streams.size(), peak, Sfx.played])
+				check("neon chevron signs mark every street corner", main.world.corner_signs == 12, "%d signs" % main.world.corner_signs)
+				check("lap split shown during the race", main.lap_splits.size() >= 1, str(main.lap_splits))
+				main.respawn_car()
+				var ri: int = main.world.nearest_index(main.car.global_position)
+				var on_road: bool = main.car.global_position.distance_to(main.world.point_at(ri)) < 1.5
+				var facing: float = (-main.car.global_transform.basis.z).dot(main.world.tangent_at(ri))
+				check("R puts the car back on the track facing the race direction", on_road and facing > 0.95, "facing %.2f" % facing)
 				idle()
 				finish()
 				return

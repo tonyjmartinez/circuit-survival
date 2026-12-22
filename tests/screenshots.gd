@@ -42,22 +42,25 @@ func _physics_process(_dt: float) -> void:
 		200:
 			shot("racing")
 			main.cancel_race("")
+			place(Vector3(50, 0.05, -48), 0.0)  # approaching a street corner
+		215:
+			shot("corner")
 			place(Vector3(-18, 0.05, 5), PI / 2)
 			main.car.velocity = Vector3(-30, 0, 0)
-		236:
+		251:
 			shot("stunt_jump")
 			main.car.velocity = Vector3.ZERO
 			main.car.global_position = Vector3(-8, 0.05, -6)
 			main.exit_car()
-		262:
+		277:
 			main.cam.yaw = PI * 0.6
 			main.cam.snap()
-		280:
+		295:
 			shot("on_foot")
 			main.player.global_position = Vector3(-3, 0.1, -6)
 			main.cam.yaw = PI
 			main.cam.snap()
-		310:
+		325:
 			shot("garage")
 			Game.reset_progress()
 			get_tree().quit()

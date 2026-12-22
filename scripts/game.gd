@@ -52,6 +52,7 @@ func _setup_inputs() -> void:
 	_add_action("ebrake", [KEY_SPACE, KEY_SHIFT])
 	_add_action("interact", [KEY_E, KEY_ENTER, KEY_F])
 	_add_action("reset_progress", [KEY_F9])
+	_add_action("reset_car", [KEY_R])
 
 
 func _add_action(action: String, keys: Array) -> void:

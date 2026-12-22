@@ -37,6 +37,7 @@ Each mechanic gets a step in `tests/autopilot_test.gd` (or a new test there).
 - [x] Performance pass: no real-time shadows or dynamic lights (blob shadows + additive light pools), cars/props merged per material, cached materials, pre-rendered engine loop, windowed track lookups -> draw calls 286 -> ~90, frame time about halved (more on lower tiers)
 - [x] City-street circuit: 12 right-angle corners (mixed lefts and rights) through the neon blocks
 - [x] Realistic engine: quiet harmonic hum, louder only under hard acceleration; soft car-to-car nudges with a muffled thud
+- [x] Polish: neon chevron signs at every corner, speed streaks, lap splits + FINAL LAP callout, results card, R / auto reset-to-track when stuck or lost
 - [x] Graphics tiers with 1080p render cap + auto-downgrade, Q to cycle
 - [ ] First-time onboarding beyond the hints
 - [ ] Simple title/pause menu with reset progress (beyond F9)

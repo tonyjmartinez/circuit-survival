@@ -57,6 +57,13 @@ var compass: Control
 var planks_label: Label
 var race_label: Label
 var big_label: Label
+var lap_splits: Array[float] = []
+var _lap_seen := 1
+var _lap_start := 0.0
+var _stuck_t := 0.0
+var _off_t := 0.0
+var _streaks: CPUParticles3D
+var _results: Label
 var toast_label: Label
 var goal_label: Label
 var help_label: Label
@@ -107,6 +114,7 @@ func _ready() -> void:
 	cam.target = car
 	cam.current = true
 	cam.snap()
+	_build_streaks()
 
 	door_marker = MeshInstance3D.new()
 	var tm := TorusMesh.new()
@@ -644,6 +652,9 @@ func _wrap(d: int) -> int:
 
 func _go() -> void:
 	race_state = "racing"
+	lap_splits.clear()
+	_lap_seen = 1
+	_lap_start = 0.0
 	car.frozen = false
 	for r in rivals:
 		r.frozen = false
@@ -700,7 +711,82 @@ func _finish_race() -> void:
 	Sfx.play("fanfare" if place <= 2 else "chime")
 	if place == 1:
 		_confetti(car.global_position + Vector3(0, 3, 0))
+	_show_results()
 	_park_timer = 3.0
+
+
+func _build_streaks() -> void:
+	# Thin light streaks rushing past the lens at speed: one draw call.
+	_streaks = CPUParticles3D.new()
+	_streaks.amount = 36
+	_streaks.lifetime = 0.4
+	_streaks.local_coords = true
+	_streaks.emitting = false
+	_streaks.position = Vector3(0, 0, -26)
+	_streaks.emission_shape = CPUParticles3D.EMISSION_SHAPE_RING
+	_streaks.emission_ring_axis = Vector3(0, 0, 1)
+	_streaks.emission_ring_radius = 9.0
+	_streaks.emission_ring_inner_radius = 4.5
+	_streaks.emission_ring_height = 4.0
+	_streaks.direction = Vector3(0, 0, 1)
+	_streaks.spread = 0.0
+	_streaks.gravity = Vector3.ZERO
+	_streaks.initial_velocity_min = 55.0
+	_streaks.initial_velocity_max = 70.0
+	var m := BoxMesh.new()
+	m.size = Vector3(0.035, 0.035, 2.6)
+	_streaks.mesh = m
+	_streaks.material_override = Game.glow(Color(0.75, 0.9, 1.0), 1.2, 0.28)
+	cam.add_child(_streaks)
+
+
+func _fmt_time(t: float) -> String:
+	return "%d:%04.1f" % [int(t) / 60, fmod(t, 60.0)]
+
+
+## Put the car back on the road at the nearest track point, facing the race
+## direction. R does it on demand; it also happens if you're stuck or lost.
+func respawn_car() -> void:
+	var i: int = racers[0].idx if race_state == "racing" and not racers.is_empty() else world.nearest_index(car.global_position)
+	var p: Vector3 = world.point_at(i)
+	var t: Vector3 = world.tangent_at(i)
+	car.global_transform = Transform3D(Basis(Vector3.UP, atan2(-t.x, -t.z)), p + Vector3(0, 0.6, 0))
+	car.velocity = Vector3.ZERO
+	car.boost_time = 0.0
+	cam.yaw = car.rotation.y
+	cam.snap()
+	_stuck_t = 0.0
+	_off_t = 0.0
+	Sfx.play("pop", -8.0)
+	toast("Back on track", 1.5)
+
+
+func _auto_recover(dt: float, speed: float) -> void:
+	if race_state != "racing" or not driving or car.frozen:
+		_stuck_t = 0.0
+		_off_t = 0.0
+		return
+	_stuck_t = _stuck_t + dt if speed < 2.0 and Game.is_gas() else 0.0
+	var off: float = world.road_distance_near(car.global_position, racers[0].idx)[0]
+	_off_t = _off_t + dt if off > 22.0 else 0.0
+	if _stuck_t > 3.5 or _off_t > 2.5:
+		respawn_car()
+
+
+func _show_results() -> void:
+	var order := racers.duplicate()
+	order.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return place_of(a) < place_of(b))
+	var lines: PackedStringArray = ["RESULTS"]
+	for rc in order:
+		var k: int = racers.find(rc)
+		var who: String = "You" if k == 0 else RIVALS[k - 1][0]
+		var tm: String = _fmt_time(rc.time) if rc.done else "--"
+		lines.append("%d.  %-6s  %s" % [place_of(rc), who, tm])
+	_results.text = "\n".join(lines)
+	_results.modulate.a = 0.0
+	var tw := create_tween()
+	tw.tween_property(_results, "modulate:a", 1.0, 0.3).set_delay(0.8)
+	tw.tween_property(_results, "modulate:a", 0.0, 0.6).set_delay(4.5)
 
 
 func cancel_race(reason: String) -> void:
@@ -794,6 +880,13 @@ func _build_hud() -> void:
 	planks_label.add_theme_color_override("font_color", Color(0.55, 0.33, 0.18))
 	pill.add_child(planks_label)
 
+	_results = _make_label(root, 22, Color(1, 1, 1), HORIZONTAL_ALIGNMENT_CENTER)
+	_results.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_results.offset_top = 40
+	_results.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_results.add_theme_constant_override("outline_size", 6)
+	_results.add_theme_color_override("font_outline_color", Color(0.1, 0.05, 0.2, 0.8))
+	_results.modulate.a = 0.0
 	race_label = _make_label(root, 22, Color(1, 1, 1), HORIZONTAL_ALIGNMENT_CENTER)
 	race_label.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	race_label.offset_top = 12
@@ -944,8 +1037,23 @@ func _process(dt: float) -> void:
 		var place := place_of(racers[0])
 		var n: int = world.loop.size()
 		var lap := clampi(int(floor(racers[0].prog / float(n))) + 1, 1, LAPS)
-		race_label.text = "POS %d/%d     LAP %d/%d     %.1f" % [place, racers.size(), lap, LAPS, race_time]
+		race_label.text = "POS %d/%d     LAP %d/%d     %s" % [place, racers.size(), lap, LAPS, _fmt_time(race_time)]
 		player_place = place
+		if lap > _lap_seen:
+			lap_splits.append(race_time - _lap_start)
+			toast("Lap %d  %s" % [_lap_seen, _fmt_time(lap_splits[-1])], 2.0)
+			_lap_seen = lap
+			_lap_start = race_time
+			if lap == LAPS:
+				big_label.text = "FINAL LAP"
+				big_label.modulate.a = 1.0
+				create_tween().tween_property(big_label, "modulate:a", 0.0, 0.8).set_delay(1.0)
+				Sfx.play("chime")
+	_auto_recover(dt, speed)
+	if driving and Input.is_action_just_pressed("reset_car"):
+		respawn_car()
+	if _streaks:
+		_streaks.emitting = driving and (speed > 24.0 or car.boost_time > 0.0)
 	elif race_state == "countdown":
 		race_label.text = "Get ready..."
 	else:
