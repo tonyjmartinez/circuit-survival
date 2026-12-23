@@ -18,7 +18,7 @@ planks, build ramps and boost pads, then launch off what you built.
 Progress saves automatically (`user://save_v3.json`, IndexedDB on web).
 
 ## Controls
-W / DRIVE: go (steer while holding = drift). S / BRAKE: slows but keeps the slide. SPACE / E-BRAKE: hold through a turn to charge a mini-turbo, let go to fire it.
+One button: hold W / Space (or DRIVE on touch) to drive. Gentle turns grip; hold a hard turn at speed to drift, straighten to catch it and get a boost.
 R resets the car onto the track (also automatic mid-race if you're stuck or far off-road).
 | | Keyboard | Touch (landscape) |
 |---|---|---|

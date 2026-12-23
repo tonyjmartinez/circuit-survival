@@ -17,7 +17,9 @@ const MAX_SPEED := 34.0
 const REVERSE_MAX := 10.0
 const ACCEL := 17.0
 const BRAKE := 34.0
-const AUTO_DRIFT_STEER := 0.55  # steer input that kicks a drive-button drift
+const AUTO_DRIFT_STEER := 0.85  # near full lock...
+const AUTO_DRIFT_HOLD := 0.3     # ...held this long...
+const AUTO_DRIFT_SPEED := 15.0   # ...above this speed kicks a drift
 const COAST := 2.5
 const WHEELBASE := 2.6
 const MAX_STEER := 0.55
@@ -45,6 +47,7 @@ var drift_charge := 0.0
 var drifting := false  # player drift state (one-button model)
 var mt_charge := 0.0
 var _db := 0.0
+var _commit_t := 0.0
 var _yaw_rate := 0.0
 var _neutral_t := 0.0
 # Stats (garage upgrades raise these for the player; see apply_upgrades)
@@ -489,7 +492,8 @@ void fragment() {
 
 
 func mt_level() -> int:
-	return 3 if mt_charge >= 2.0 else (2 if mt_charge >= 1.1 else (1 if mt_charge >= 0.5 else 0))
+	# Spark colour shows how big the drift-release boost will be.
+	return 3 if drift_charge >= 2.0 else (2 if drift_charge >= 1.1 else (1 if drift_charge >= 0.5 else 0))
 
 
 ## Neon light trails streaming from the tail lights while drifting.
@@ -612,23 +616,26 @@ func _inputs() -> Array:
 		# car slides into a drift that keeps going as long as you hold.
 		var steer_in := Game.get_move().x
 		var btn := Game.is_drive()
-		var brk := Game.is_brake()
-		var hand := Game.is_ebrake()
 		var f0 := forward_speed
-		# Into a drift: drive + steer at speed, trail-brake + steer, or yank the e-brake.
-		# Auto-drift: gentle steering grips, a sharp turn at speed breaks into a slide.
-		if (btn and f0 > 9.0 and absf(steer_in) > AUTO_DRIFT_STEER) or (brk and f0 > 12.0 and absf(steer_in) > 0.35) or (hand and f0 > 6.0 and absf(steer_in) > 0.15):
+		var pdt := get_physics_process_delta_time()
+		# One button. Grip by default; only a committed, sharp turn at speed
+		# (near full lock, held for a moment) breaks into a slide.
+		if btn and f0 > AUTO_DRIFT_SPEED and absf(steer_in) > AUTO_DRIFT_STEER:
+			_commit_t += pdt
+		else:
+			_commit_t = maxf(0.0, _commit_t - pdt * 2.0)
+		if not drifting and _commit_t > AUTO_DRIFT_HOLD:
 			drifting = true
 		if drifting:
-			if not (btn or brk or hand) or f0 < 5.0:
+			if not btn or f0 < 7.0:
 				drifting = false
-			elif absf(steer_in) < 0.1 and not hand:
-				_neutral_t += get_physics_process_delta_time()
-				if _neutral_t > 0.45:
-					drifting = false
+			elif absf(steer_in) < 0.35:
+				_neutral_t += pdt
+				if _neutral_t > 0.25:
+					drifting = false  # straighten the wheel to catch the slide
 			else:
 				_neutral_t = 0.0
-		return [steer_in, btn, brk, drifting, hand]
+		return [steer_in, btn, false, drifting, false]
 	return _ai_inputs()
 
 
@@ -749,7 +756,7 @@ func _physics_process(dt: float) -> void:
 		l = move_toward(l, 0.0, grip * dt)
 		if _db > 0.05:
 			var cap := absf(f) * (0.45 + (0.12 if hand else 0.0))
-			l = clampf(l, -cap, cap)  # cap slip angle: no spin-outs
+			l = clampf(l, -cap * 0.85, cap * 0.85)  # cap slip angle: controllable, no spin-outs
 			# Arcade drift: most sideways speed you shed is fed back into forward speed.
 			if f > 0.0 and not hand and not braking:
 				f = minf(f + absf(l0 - l) * 0.75 * _db, maxf(f, vmax * 0.9))

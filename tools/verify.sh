@@ -43,7 +43,7 @@ perf() { # draw-call budget on the full built-up track (guards against perf regr
   timeout 240 xvfb-run -a -s "-screen 0 1280x720x24" "$GODOT" --rendering-driver opengl3 --resolution 1280x720 \
     res://tests/bench.tscn 2>&1 | tee "$LOG/perf.raw" | grep BENCH
   local d; d=$(grep -oE "draws [0-9]+" "$LOG/perf.raw" | awk '{print $2}')
-  [[ -n "$d" && "$d" -le 150 ]]
+  [[ -n "$d" && "$d" -le 155 ]]  # was 150; +5 for v0.15 zones, billboards, rival headlights
 }
 
 step parse parse_check

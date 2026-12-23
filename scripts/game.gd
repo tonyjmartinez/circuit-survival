@@ -86,10 +86,10 @@ func is_brake() -> bool:
 	return Input.is_action_pressed("brake") or touch_brake or touch_move.y < -0.55
 
 
-## Drive button: W / Up / touch DRIVE. Brakes: S (keeps a drift) and the
-## e-brake on Space / Shift (kicks the rear out, charges a mini-turbo).
+## The one button: W / Up / Space / touch DRIVE. Steer hard while holding it
+## to drift; there are no brakes.
 func is_drive() -> bool:
-	return Input.is_action_pressed("accel") or touch_gas
+	return Input.is_action_pressed("accel") or Input.is_action_pressed("ebrake") or touch_gas
 
 
 func is_ebrake() -> bool:

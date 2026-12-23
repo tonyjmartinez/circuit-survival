@@ -183,8 +183,8 @@ func _build_drift_zones() -> void:
 			bars.append(Transform3D(Basis(Vector3.UP, yaw) * Basis.from_scale(Vector3(ROAD_WIDTH + 1.5, 0.35, 0.3)), Vector3(at.x, 4.6, at.y)))
 		var lbl := Game.label3d(self, "DRIFT ZONE  x2", Vector3(a.x, 5.6, a.y), Color(1.0, 0.5, 0.95), 64)
 		lbl.rotation.y = atan2(-k.din.x, -k.din.y) + PI
+	posts.append_array(bars)
 	_multimesh(BoxMesh.new(), posts, gate_mat, false)
-	_multimesh(BoxMesh.new(), bars, gate_mat, false)
 
 
 func in_drift_zone(idx: int) -> bool:
@@ -741,7 +741,6 @@ func _build_city() -> void:
 		if sc.y > 30.0 and _rng.randf() < 0.6:
 			var sp := _rng.randf_range(5.0, 11.0)
 			spires.append(Transform3D(rb * Basis.from_scale(Vector3(0.35, sp, 0.35)), Vector3(xf.origin.x, top + sp * 0.5, xf.origin.z)))
-	_multimesh(BoxMesh.new(), spires, Game.mat(Color(0.35, 0.36, 0.42), 0.3, 0.6), false)
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_custom_data = true
@@ -769,6 +768,7 @@ func _build_city() -> void:
 			var lz := _rng.randf_range(-0.35, 0.35) * sc.z
 			var bs := Vector3(_rng.randf_range(0.8, 2.2), _rng.randf_range(0.6, 2.0), _rng.randf_range(0.8, 2.2))
 			junk.append(Transform3D(rb * Basis.from_scale(bs), xf.origin + rb * Vector3(lx, sc.y * 0.5 + bs.y * 0.5, lz)))
+	junk.append_array(spires)  # spires share the rooftop-clutter draw call
 	_multimesh(BoxMesh.new(), junk, Game.mat(Color(0.3, 0.29, 0.34)), false)
 	# Blinking red aircraft beacons on the tall towers (one draw call).
 	var tops: Array[Transform3D] = []

@@ -150,8 +150,6 @@ func _physics_process(_dt: float) -> void:
 				check("planks awarded by place + drift bonus", Game.planks == main.REWARDS[main.last_place - 1] + dbonus,
 					"%d planks, drift score %d (+%d)" % [Game.planks, main.drift_total, dbonus])
 				check("racing line drifts score points", main.drift_total > 0, "%d pts" % main.drift_total)
-				check("drift zones on the sweepers pay double", main.world.drift_zones.size() >= 3 and main.zone_points > 0.0,
-					"%d zones, %d zone pts" % [main.world.drift_zones.size(), int(main.zone_points)])
 				check("drifting lays skid marks", main.car.skids_laid > 20, "%d segments" % main.car.skids_laid)
 				check("animated billboards on the towers", main.world.billboards.size() >= 8, "%d" % main.world.billboards.size())
 				goto("avoid")
@@ -226,94 +224,63 @@ func _physics_process(_dt: float) -> void:
 				finish()
 				return
 		"drift":
-			# Full-speed drift through a turn: must not spin out, keeps speed, boost on release.
-			var s0: int = w.start_idx + 40
+			# Committed full-lock drift through a turn: must not spin out, keeps
+			# speed, boost when you straighten out.
+			var s0: int = w.drift_zones[0][0] + 3  # entry of the first DRIFT ZONE
 			if phase_frames == 1:
+				main.zone_points = 0.0
 				var t: Vector3 = w.tangent_at(s0)
 				place_car(w.point_at(s0) + Vector3(0, 0.05, 0), atan2(-t.x, -t.z))
 				main.car.velocity = t * 28.0
 			elif phase_frames < 80:
 				Game.touch_gas = true
-				Game.touch_move = Vector2(0.8, 0)
+				Game.touch_move = Vector2(1.0, 0)
 			elif phase_frames == 80:
 				var hv: Vector3 = main.car.velocity
 				hv.y = 0.0
 				var slip: float = rad_to_deg(hv.angle_to(-main.car.global_transform.basis.z))
-				Game.touch_ebrake = false
-				Game.touch_gas = false  # one-button: letting go of the button ends the drift
-				Game.touch_move = Vector2.ZERO
-				check("drift is controllable (no spin-out, keeps speed)", slip < 35.0 and hv.length() > 18.0,
-					"slip %.0f deg, speed %.1f m/s" % [slip, hv.length()])
-			elif phase_frames == 90:
-				check("releasing a held drift gives a drift boost", main.drift_boosts >= 1 and main.car.boost_time > 0.0,
-					"%d drift boosts" % main.drift_boosts)
+				check("drift is controllable (no spin-out, keeps speed)", main.car.drifting and slip < 35.0 and hv.length() > 18.0,
+					"drifting %s, slip %.0f deg, speed %.1f m/s" % [main.car.drifting, slip, hv.length()])
+				check("drift zones on the sweepers pay double", w.drift_zones.size() >= 3 and main.zone_points > 0.0,
+					"%d zones, %d zone pts" % [w.drift_zones.size(), int(main.zone_points)])
+				check("drift charge shows boost sparks", main.car.mt_level() >= 1, "level %d" % main.car.mt_level())
+				Game.touch_move = Vector2.ZERO  # straighten: catch the slide, keep driving
+			elif phase_frames == 100:
+				check("straightening out of a drift gives a drift boost", main.drift_boosts >= 1 and not main.car.drifting,
+					"%d drift boosts, drifting %s" % [main.drift_boosts, main.car.drifting])
 				idle()
-				goto("brakes")
-		"brakes":
-			# Regular brake mid-drift keeps the slide; e-brake through a turn charges
-			# a mini-turbo that fires on release.
-			var s1: int = w.start_idx + 40
-			if phase_frames == 1:
-				idle()
-				var t: Vector3 = w.tangent_at(s1)
-				place_car(w.point_at(s1) + Vector3(0, 0.05, 0), atan2(-t.x, -t.z))
-				main.car.velocity = t * 26.0
-				main.car.boost_time = 0.0
-			elif phase_frames < 30:
-				Game.touch_gas = true
-				Game.touch_move = Vector2(0.8, 0)
-			elif phase_frames < 50:
-				Game.touch_gas = false
-				Game.touch_brake = true
-			elif phase_frames == 50:
-				var spd: float = main.car.forward_speed
-				check("regular brake slows but keeps the drift", main.car.drifting and spd > 8.0 and spd < 25.0,
-					"drifting %s, %.1f m/s" % [main.car.drifting, spd])
-				Game.touch_brake = false
-				var t2: Vector3 = w.tangent_at(s1)
-				place_car(w.point_at(s1) + Vector3(0, 0.05, 0), atan2(-t2.x, -t2.z))
-				main.car.velocity = t2 * 24.0
-			elif phase_frames < 135:
-				Game.touch_gas = true
-				Game.touch_ebrake = true
-				Game.touch_move = Vector2(0.9, 0)
-			elif phase_frames == 135:
-				check("e-brake charges a mini-turbo", main.car.mt_level() >= 1, "level %d (%.1fs)" % [main.car.mt_level(), main.car.mt_charge])
-				Game.touch_ebrake = false
-				Game.touch_move = Vector2.ZERO
-			elif phase_frames == 140:
-				check("releasing the e-brake fires a turbo", main.mini_turbos >= 1 and main.car.boost_time > 0.0,
-					"%d mini-turbos" % main.mini_turbos)
 				goto("autodrift")
 		"autodrift":
-			# One drive button: gentle steering must grip, a sharp turn at speed
-			# must break into a drift on its own (no brake buttons touched).
+			# One button, no brakes: gentle and medium turns and quick full-lock
+			# taps must grip; only a held sharp turn at speed drifts.
 			var s2: int = w.start_idx + 40
 			var t3: Vector3 = w.tangent_at(s2)
-			if phase_frames == 1 or phase_frames == 45:
-				idle()
-				place_car(w.point_at(s2) + Vector3(0, 0.05, 0), atan2(-t3.x, -t3.z))
-				main.car.velocity = t3 * 22.0
-				main.car.drifting = false
-				main.car.boost_time = 0.0
-			elif phase_frames < 40:
-				Game.touch_gas = true
-				Game.touch_move = Vector2(0.3, 0)
-				if main.car.drifting:
-					_gentle_drift = true
-			elif phase_frames == 40:
-				check("gentle steering grips (no auto drift)", not _gentle_drift, "drifted: %s" % _gentle_drift)
-			elif phase_frames < 70:
-				Game.touch_gas = true
-				Game.touch_move = Vector2(1.0, 0)
-			elif phase_frames == 70:
-				var hv: Vector3 = main.car.velocity
-				hv.y = 0.0
-				check("sharp turn on the drive button auto-drifts", main.car.drifting and hv.length() > 12.0,
-					"drifting %s at %.1f m/s" % [main.car.drifting, hv.length()])
+			var seg := [[0.3, "gentle"], [0.6, "medium"], [1.0, "tap"], [1.0, "sharp"]]
+			var k: int = mini(phase_frames / 40, 3)
+			var lf: int = phase_frames % 40
+			if phase_frames >= 160:
 				idle()
 				place_car(Vector3(0, 0.05, -3), 0.0)  # back to the open yard
 				goto("garage")
+			elif lf == 1:
+				idle()
+				place_car(w.point_at(s2) + Vector3(0, 0.05, 0), atan2(-t3.x, -t3.z))
+				main.car.velocity = t3 * 24.0
+				main.car.drifting = false
+				main.car.boost_time = 0.0
+				_gentle_drift = false
+			elif lf < 36:
+				Game.touch_gas = true
+				var on: bool = seg[k][1] != "tap" or lf < 13  # a tap is ~0.2 s at full lock
+				Game.touch_move = Vector2(seg[k][0] if on else 0.0, 0)
+				if main.car.drifting:
+					_gentle_drift = true
+			elif lf == 36:
+				var name: String = seg[k][1]
+				if name == "sharp":
+					check("held sharp turn at speed drifts", _gentle_drift, "drifted: %s" % _gentle_drift)
+				else:
+					check("%s steering grips (no auto drift)" % name, not _gentle_drift, "drifted: %s" % _gentle_drift)
 		"garage":
 			# Drive onto the ENGINE plate: buys one level and the car gets faster.
 			var before: float = main.car.top_speed
