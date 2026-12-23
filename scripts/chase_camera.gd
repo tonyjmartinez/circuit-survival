@@ -6,8 +6,8 @@ extends Camera3D
 var target: Node3D
 var yaw := 0.0
 var follow_heading := true
-var dist := 7.5
-var height := 3.2
+var dist := 8.6
+var height := 3.9
 var shake := 0.0
 
 
@@ -19,7 +19,9 @@ func snap() -> void:
 
 
 func _focus() -> Vector3:
-	return target.global_position + Vector3.UP * 1.3
+	var v: Vector3 = target.velocity if "velocity" in target else Vector3.ZERO
+	v.y = 0.0
+	return target.global_position + Vector3.UP * 1.3 + v.limit_length(30.0) * 0.12  # look ahead
 
 
 func _desired() -> Vector3:
@@ -30,7 +32,14 @@ func _physics_process(dt: float) -> void:
 	if target == null:
 		return
 	if follow_heading:
-		yaw = lerp_angle(yaw, target.global_rotation.y, 1.0 - exp(-3.5 * dt))
+		# Look where the car is GOING, not where its nose points: drifts swing
+		# the car under a steady camera instead of whipping the view around.
+		var want: float = target.global_rotation.y
+		var v: Vector3 = target.velocity if "velocity" in target else Vector3.ZERO
+		v.y = 0.0
+		if v.length() > 4.0:
+			want = lerp_angle(want, atan2(-v.x, -v.z), 0.65)
+		yaw = lerp_angle(yaw, want, 1.0 - exp(-3.0 * dt))
 	global_position = global_position.lerp(_desired(), 1.0 - exp(-8.0 * dt))
 	look_at(_focus(), Vector3.UP)
 	if shake > 0.0:

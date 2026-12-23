@@ -9,7 +9,7 @@ extends Node
 ## Prints one line per check and TEST PASS / TEST FAIL; exit code 0/1.
 ## Run: godot --headless --fixed-fps 60 res://tests/autopilot_test.tscn
 
-const TIMEOUT_FRAMES := 60 * 320
+const TIMEOUT_FRAMES := 60 * 420
 
 var main: Node3D
 var frames := 0

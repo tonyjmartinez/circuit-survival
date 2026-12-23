@@ -324,11 +324,11 @@ func _define_spots() -> void:
 	_add_spot("ramp_big", "ramp", Vector3(-82, 0, 5), west, 12.0, 4.0, 7.0, 6)
 	_add_spot("boost_track", "boost", Vector3(22, 0, -38.6), Vector3(1, 0, 0), 5.0, 0.0, 9.0, 4)
 	# Track pieces: rivals get no turbo off these, you do.
-	var i: int = world.nearest_index(Vector3(85, 0, -77))
+	var i: int = world.nearest_index(Vector3(119.5, 0, -89.5))
 	_add_spot("jump_track", "ramp", world.point_at(i), world.tangent_at(i), 10.0, 1.5, 13.0, 8)
-	i = world.nearest_index(Vector3(0, 0, -272))
+	i = world.nearest_index(Vector3(9, 0, -343))
 	_add_spot("jump_track2", "ramp", world.point_at(i), world.tangent_at(i), 10.0, 1.6, 13.0, 7)
-	i = world.nearest_index(Vector3(-160, 0, -64))
+	i = world.nearest_index(Vector3(-199, 0, -72.6))
 	_add_spot("boost_track2", "boost", world.point_at(i), world.tangent_at(i), 5.0, 0.0, 9.0, 5)
 
 
@@ -895,8 +895,7 @@ func _update_drift(dt: float, speed: float) -> void:
 		var slip := 0.0
 		if hv.length() > 1.0:
 			slip = absf((-car.global_transform.basis.z).signed_angle_to(hv, Vector3.UP))
-		var zone: bool = world.in_drift_zone(world.nearest_index(car.global_position, _zone_hint, 30))
-		_zone_hint = world.nearest_index(car.global_position, _zone_hint, 30)
+		var zone: bool = world.in_drift_zone(world.nearest_index(car.global_position))
 		var gain: float = dt * speed * (2.0 + slip * 8.0) * drift_mult() * (2.0 if zone else 1.0)
 		drift_points += gain
 		if zone:

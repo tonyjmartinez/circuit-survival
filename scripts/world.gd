@@ -6,27 +6,27 @@ extends Node3D
 ## Exposes `loop` (closed, dense polyline of the circuit, ~2 m spacing, in
 ## race direction) and helpers for distances/tangents along it.
 
-const ROAD_WIDTH := 14.0
+const ROAD_WIDTH := 16.0
 ## Drift circuit through the city: corner points (travel order) and the arc
 ## radius at each. Flowing S-bends that alternate left/right, a few sharp
 ## corners and a hairpin, with a long start straight.
 const LOOP_CTRL := [
-	Vector2(70, -35.4),
-	Vector2(100, -100),
-	Vector2(68, -150),
-	Vector2(118, -190),
-	Vector2(92, -232),
-	Vector2(118, -278),
-	Vector2(20, -262),
-	Vector2(-30, -290),
-	Vector2(-85, -262),
-	Vector2(-58, -205),
-	Vector2(-112, -172),
-	Vector2(-78, -120),
-	Vector2(-135, -100),
-	Vector2(-165, -35.4),
+	Vector2(100.0, -35.4),
+	Vector2(139.0, -119.4),
+	Vector2(97.4, -184.4),
+	Vector2(162.4, -236.4),
+	Vector2(128.6, -291.0),
+	Vector2(162.4, -350.8),
+	Vector2(35.0, -330.0),
+	Vector2(-30.0, -366.4),
+	Vector2(-101.5, -330.0),
+	Vector2(-66.4, -255.9),
+	Vector2(-136.6, -213.0),
+	Vector2(-92.4, -145.4),
+	Vector2(-166.5, -119.4),
+	Vector2(-205.5, -35.4),
 ]
-const CORNER_RADII := [20.0, 30.0, 18.0, 16.0, 14.0, 9.0, 26.0, 12.0, 16.0, 22.0, 14.0, 20.0, 14.0, 12.0]
+const CORNER_RADII := [29.0, 43.5, 26.1, 23.2, 20.3, 13.0, 37.7, 17.4, 23.2, 31.9, 20.3, 29.0, 20.3, 17.4]
 const SHARP_DEG := 75.0
 ## Per-corner geometry, filled in _ready: {c, din, dout, r, t, deg, inward, apex}
 var corners: Array = []
@@ -159,14 +159,14 @@ void fragment() {
 
 
 func _build_drift_zones() -> void:
-	# The fast sweepers (radius >= 20 m) are DRIFT ZONES: drift points x2.
+	# The big sweepers (radius >= 28 m) are DRIFT ZONES: drift points x2.
 	# Neon gates mark the entry and exit.
 	var gate_mat := Game.glow(Color(1.0, 0.25, 0.85), 3.0)
 	var posts: Array[Transform3D] = []
 	var bars: Array[Transform3D] = []
 	for k in corners:
-		if k.r < 20.0 or k.deg < 40.0:
-			continue
+		if k.r < 28.0 or k.deg < 40.0:
+			continue  # only the big sweepers
 		var a: Vector2 = k.c - k.din * (k.t + 8.0)
 		var b: Vector2 = k.c + k.dout * (k.t + 8.0)
 		var i0 := nearest_index(Vector3(a.x, 0, a.y))

@@ -13,7 +13,7 @@ signal turbo  # player launched off a ramp: free boost
 signal drift_boost(charge: float)  # released a drift held >= 0.5 s
 signal mini_turbo(level: int)       # released a charged e-brake
 
-const MAX_SPEED := 34.0
+const MAX_SPEED := 28.0  # ~100 km/h: quick but readable on city streets
 const REVERSE_MAX := 10.0
 const ACCEL := 17.0
 const BRAKE := 34.0
@@ -765,7 +765,7 @@ func _physics_process(dt: float) -> void:
 		var v2 := maxf(f * f, 1.0)
 		var grip_delta := minf(MAX_STEER, atan(GRIP * grip_mult * 1.05 * WHEELBASE / v2))
 		# Drifting lets you turn about twice as tight as grip allows, not wildly more.
-		var max_delta := lerpf(grip_delta, minf(MAX_STEER * 0.95, grip_delta * (2.2 if hand else 1.9)), _db)
+		var max_delta := lerpf(grip_delta, minf(MAX_STEER * 0.9, grip_delta * 1.65), _db)  # calm, steady drift rotation
 		var yaw_target := f * tan(_steer * max_delta) / WHEELBASE
 		_yaw_rate = lerpf(_yaw_rate, yaw_target, 1.0 - exp(-11.0 * dt))  # smooth rotation in/out
 		rotate_y(-_yaw_rate * dt)
