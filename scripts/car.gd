@@ -89,6 +89,7 @@ var _road_idx := -1
 var _trail: ImmediateMesh
 var _trail_pts: Array = []
 static var _trail_mat: ShaderMaterial
+static var _glass_mat: ShaderMaterial
 var _sparks: CPUParticles3D
 var _spark_t := 0.0
 var _engine_load := 0.0
@@ -141,30 +142,53 @@ void fragment() {
 	var glass := Game.mat(Color(0.08, 0.1, 0.16), 0.08, 0.6)
 	var tyre := Game.mat(Color(0.1, 0.1, 0.12), 0.9)
 	var rim := Game.mat(Color(0.75, 0.76, 0.8), 0.25, 0.8)
-	Game.box(_pivot, Vector3(2.05, 0.4, 4.4), Vector3(0, 0.5, 0), paint, true)             # chassis
-	for x in [-0.97, 0.97]:
-		for z in [-1.35, 1.35]:
-			Game.box(_pivot, Vector3(0.36, 0.42, 1.2), Vector3(x, 0.64, z), paint, true)     # fender flares
-	var hood := Game.box(_pivot, Vector3(1.9, 0.12, 1.8), Vector3(0, 0.72, -1.3), paint, true)
-	hood.rotation.x = -0.14                                                                   # nose slopes down
-	Game.box(_pivot, Vector3(1.9, 0.14, 1.3), Vector3(0, 0.76, 1.5), paint, true)          # rear deck
-	var canopy := Game.sphere(_pivot, 1.0, Vector3(0, 0.78, 0.25), glass, true)
-	canopy.scale = Vector3(0.78, 0.38, 1.3)
-	Game.box(_pivot, Vector3(1.1, 0.05, 0.8), Vector3(0, 1.15, 0.4), paint)                # roof panel
-	Game.box(_pivot, Vector3(2.12, 0.06, 0.45), Vector3(0, 0.3, -2.15), dark, true)        # splitter
-	Game.box(_pivot, Vector3(1.8, 0.22, 0.3), Vector3(0, 0.38, 2.2), dark)                 # diffuser
-	Game.box(_pivot, Vector3(2.05, 0.07, 0.45), Vector3(0, 1.18, 2.0), paint, true)        # wing
+	# Sculpted body: smooth lofted shell (wedge nose, pinched waist, wide rear
+	# haunches) with a teardrop glass canopy on top.
+	_loft(_pivot, [
+		[-2.28, 0.80, 0.30, 0.50, 0.70], [-2.05, 0.97, 0.27, 0.60, 0.72], [-1.45, 1.04, 0.25, 0.72, 0.74],
+		[-0.85, 0.99, 0.25, 0.73, 0.78], [0.0, 0.96, 0.25, 0.75, 0.80], [0.75, 1.02, 0.25, 0.80, 0.80],
+		[1.40, 1.07, 0.25, 0.85, 0.78], [2.0, 1.01, 0.27, 0.87, 0.80], [2.27, 0.90, 0.33, 0.84, 0.82],
+	], paint)
+	if _glass_mat == null:
+		var gsh := Shader.new()
+		gsh.code = """
+shader_type spatial;
+void fragment() {
+	vec3 wn = (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz;
+	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 2.5);
+	vec3 env = mix(vec3(1.0, 0.3, 0.7), vec3(0.15, 0.4, 1.0), clamp(wn.y * 2.0 + 0.2, 0.0, 1.0));
+	float band = smoothstep(0.04, 0.0, abs(fract(UV.y * 1.5 + wn.x * 0.4) - 0.5));
+	ALBEDO = vec3(0.01, 0.012, 0.025);
+	METALLIC = 0.6;
+	ROUGHNESS = 0.05;
+	EMISSION = env * (fres * 0.9 + band * 0.18) + vec3(0.02, 0.03, 0.06);
+}
+"""
+		_glass_mat = ShaderMaterial.new()
+		_glass_mat.shader = gsh
+		_glass_mat.next_pass = Game.outline_material(1.0)
+	_loft(_pivot, [
+		[-0.95, 0.60, 0.70, 0.73, 0.6], [-0.45, 0.70, 0.71, 1.06, 0.62], [0.15, 0.72, 0.73, 1.17, 0.66],
+		[0.75, 0.70, 0.75, 1.12, 0.66], [1.35, 0.62, 0.79, 0.93, 0.6], [1.75, 0.55, 0.83, 0.85, 0.6],
+	], _glass_mat)
+	# Side intakes and a paint-coloured roof strip.
+	for x in [-1.0, 1.0]:
+		Game.box(_pivot, Vector3(0.06, 0.2, 0.7), Vector3(x * 1.04, 0.55, 0.95), dark)
+	Game.box(_pivot, Vector3(1.9, 0.05, 0.4), Vector3(0, 0.29, -2.12), dark, true)        # splitter
+	Game.box(_pivot, Vector3(1.6, 0.2, 0.3), Vector3(0, 0.4, 2.2), dark)                 # diffuser
+	Game.box(_pivot, Vector3(2.0, 0.06, 0.42), Vector3(0, 1.12, 2.0), paint, true)        # wing
 	for x in [-0.6, 0.6]:
-		Game.box(_pivot, Vector3(0.08, 0.36, 0.18), Vector3(x, 0.98, 2.0), dark)
+		Game.box(_pivot, Vector3(0.07, 0.3, 0.16), Vector3(x, 0.95, 2.0), dark)
 	# Lights: slim headlight strips, a full-width tail bar, a faint skirt line.
 	var lamp := Game.glow(Color(0.85, 0.95, 1.0), 1.8)
-	for x in [-0.62, 0.62]:
-		Game.box(_pivot, Vector3(0.55, 0.07, 0.06), Vector3(x, 0.66, -2.21), lamp)
+	for x in [-0.6, 0.6]:
+		var hl := Game.box(_pivot, Vector3(0.5, 0.06, 0.08), Vector3(x, 0.52, -2.2), lamp)
+		hl.rotation.y = 0.18 * signf(x)
 	_tail_mat = Game.glow(Color(1, 0.15, 0.2), 1.0).duplicate()  # animated per car
-	Game.box(_pivot, Vector3(1.8, 0.08, 0.05), Vector3(0, 0.72, 2.21), _tail_mat)
+	Game.box(_pivot, Vector3(1.7, 0.07, 0.05), Vector3(0, 0.74, 2.27), _tail_mat)
 	var accent := Game.glow(body_color.lightened(0.35), 0.9)
-	for x in [-1.04, 1.04]:
-		Game.box(_pivot, Vector3(0.04, 0.05, 2.9), Vector3(x, 0.36, 0), accent)
+	for x in [-1.0, 1.0]:
+		Game.box(_pivot, Vector3(0.04, 0.04, 2.6), Vector3(x, 0.32, 0), accent)
 	# Fake lights (no real light cost): blob shadow + underglow pool on every
 	# car, a headlight pool ahead of the player. Kept on the ground each frame.
 	_ground_fx = Node3D.new()
@@ -351,6 +375,55 @@ func _build_audio() -> void:
 	add_child(_screech)
 	_audio.play()
 	_screech.play()
+
+
+## Smooth shell lofted through cross-sections [z, half_width, bottom, top,
+## top_width_ratio]; shared ring vertices give rounded, smooth shading.
+func _loft(parent: Node3D, secs: Array, material: Material) -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var ring := 0
+	for sec in secs:
+		var z: float = sec[0]
+		var hw: float = sec[1]
+		var yb: float = sec[2]
+		var yt: float = sec[3]
+		var tk: float = sec[4]
+		var hh := yt - yb
+		var half := [Vector2(0, yb), Vector2(hw * 0.8, yb), Vector2(hw, yb + hh * 0.14), Vector2(hw, yb + hh * 0.5),
+			Vector2(hw * 0.95, yb + hh * 0.8), Vector2(hw * tk, yt - hh * 0.03), Vector2(0, yt)]
+		var pts: Array = half.duplicate()
+		for i in range(half.size() - 2, 0, -1):
+			var q: Vector2 = half[i]
+			pts.append(Vector2(-q.x, q.y))
+		ring = pts.size()
+		for i in range(ring):
+			var q: Vector2 = pts[i]
+			st.set_uv(Vector2(float(i) / ring, (z + 2.3) / 4.6))
+			st.add_vertex(Vector3(q.x, q.y, z))
+	var nsec := secs.size()
+	for k in range(nsec - 1):
+		for i in range(ring):
+			var a := k * ring + i
+			var b := k * ring + (i + 1) % ring
+			var c := a + ring
+			var d := b + ring
+			st.add_index(a); st.add_index(c); st.add_index(b)
+			st.add_index(b); st.add_index(c); st.add_index(d)
+	# Caps (fan from the first/last ring).
+	for k in [0, nsec - 1]:
+		var base: int = k * ring
+		for i in range(1, ring - 1):
+			if k == 0:
+				st.add_index(base); st.add_index(base + i); st.add_index(base + i + 1)
+			else:
+				st.add_index(base); st.add_index(base + i + 1); st.add_index(base + i)
+	st.generate_normals()
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = material
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
 
 
 func mt_level() -> int:

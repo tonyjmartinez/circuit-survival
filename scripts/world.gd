@@ -19,6 +19,7 @@ const CORNER_RADII := [26.0, 45.0, 30.0, 16.0, 38.0, 12.0, 14.0, 10.0, 16.0, 13.
 const SHARP_DEG := 75.0
 ## Per-corner geometry, filled in _ready: {c, din, dout, r, t, deg, inward, apex}
 var corners: Array = []
+var wet_reflect: MeshInstance3D
 const START_LINE := Vector3(-30, 0, -35.4)  # on the spline; race goes +x here
 const START_LINE_2D := Vector2(-30, -35.4)
 
@@ -292,6 +293,9 @@ void fragment() {
 	m.set_shader_parameter("xd", xd)
 	var half := ROAD_WIDTH / 2.0 + 1.2
 	_ribbon(-half, half, 0.03, m)
+	wet_reflect = _ribbon(-half, half, 0.045, _wet_material())
+	wet_reflect.visible = Quality.level >= 2
+	Quality.changed.connect(func(_l: int, _n: String) -> void: wet_reflect.visible = Quality.level >= 2)
 	# Paved sidewalks either side, flush so cars roll over them cleanly.
 	var walk := ShaderMaterial.new()
 	var wsh := Shader.new()
@@ -330,7 +334,42 @@ void fragment() {
 ## A strip following the track between two signed offsets across it.
 ## UV.x runs 0 (offset a) -> 1 (offset b); UV.y = metres along / ROAD_WIDTH.
 ## `flip_u` makes UV.x = 1 at the road side for the left sidewalk.
-func _ribbon(a: float, b: float, y: float, material: Material, flip_u := false) -> void:
+## Wet-road reflections: neon and lamps above the road smear down onto the
+## asphalt as soft vertical streaks (screen-space; HIGH/ULTRA only).
+func _wet_material() -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, shadows_disabled, fog_disabled;
+uniform sampler2D screen_tex : hint_screen_texture, filter_linear;
+varying vec3 wpos;
+float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+void vertex() { wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
+void fragment() {
+	vec2 uv = SCREEN_UV;
+	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 1.5);
+	float puddle = smoothstep(0.35, 0.75, vn(wpos.xz * 0.12) * 0.7 + vn(wpos.xz * 0.5) * 0.3);
+	float ripple = (vn(wpos.xz * 3.0 + TIME * 0.6) - 0.5) * 0.004;
+	vec3 acc = vec3(0.0);
+	float ws = 0.0;
+	for (int i = 1; i <= 7; i++) {
+		float o = float(i) * 0.022;
+		vec3 c = texture(screen_tex, vec2(uv.x + ripple, uv.y - o)).rgb;
+		float w = 1.0 - float(i) / 8.0;
+		acc += max(c - vec3(0.42), vec3(0.0)) * w;
+		ws += w;
+	}
+	ALBEDO = acc / ws * (0.5 + 1.1 * puddle) * (0.35 + fres) * 1.6;
+}
+"""
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	return m
+
+
+func _ribbon(a: float, b: float, y: float, material: Material, flip_u := false) -> MeshInstance3D:
 	var p := _loop2.duplicate()
 	p.append(_loop2[0])
 	var n := p.size()
@@ -364,6 +403,7 @@ func _ribbon(a: float, b: float, y: float, material: Material, flip_u := false) 
 	mi.material_override = material
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
+	return mi
 
 
 func _build_start() -> void:
@@ -575,6 +615,31 @@ func _build_city() -> void:
 				signs[ci].append(Transform3D(basis * Basis.from_scale(Vector3(0.35, sh, 1.4)), Vector3(c.x, 0, c.y) + basis * local))
 				var ci2 := (ci + 1 + _rng.randi() % (NEON.size() - 1)) % NEON.size()
 				signs[ci2].append(Transform3D(basis * Basis.from_scale(Vector3(w + 0.3, 0.35, d + 0.3)), Vector3(c.x, hgt - 0.6, c.y)))
+	# Skyline: tall towers step back in tiers (art-deco setbacks) and the
+	# tallest carry a slim spire, so the silhouette isn't a field of boxes.
+	var spires: Array[Transform3D] = []
+	for ti in range(towers.size()):
+		var xf: Transform3D = towers[ti][0]
+		var sc: Vector3 = xf.basis.get_scale()
+		var rb := xf.basis.orthonormalized()
+		var top := xf.origin.y + sc.y * 0.5
+		var cust: Color = towers[ti][1]
+		if sc.y < 20.0:
+			continue
+		var tiers := 2 if sc.y > 34.0 else 1
+		var tw := sc.x
+		var td := sc.z
+		for k in range(tiers):
+			tw *= _rng.randf_range(0.62, 0.78)
+			td *= _rng.randf_range(0.62, 0.78)
+			var th := sc.y * _rng.randf_range(0.18, 0.32)
+			towers.append([Transform3D(rb * Basis.from_scale(Vector3(tw, th, td)), Vector3(xf.origin.x, top + th * 0.5, xf.origin.z)),
+				Color(cust.r, cust.g, cust.b, fmod(cust.a + 0.37 * (k + 1), 1.0))])
+			top += th
+		if sc.y > 30.0 and _rng.randf() < 0.6:
+			var sp := _rng.randf_range(5.0, 11.0)
+			spires.append(Transform3D(rb * Basis.from_scale(Vector3(0.35, sp, 0.35)), Vector3(xf.origin.x, top + sp * 0.5, xf.origin.z)))
+	_multimesh(BoxMesh.new(), spires, Game.mat(Color(0.35, 0.36, 0.42), 0.3, 0.6), false)
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_custom_data = true
@@ -607,7 +672,7 @@ func _build_city() -> void:
 	for tw in towers:
 		var xf: Transform3D = tw[0]
 		var hgt2: float = xf.basis.get_scale().y
-		if hgt2 > 28.0:
+		if xf.origin.y + hgt2 * 0.5 > 36.0 and xf.origin.y > hgt2 * 0.6:  # top tier only
 			tops.append(Transform3D(Basis(), xf.origin + Vector3(0, hgt2 * 0.5 + 0.5, 0)))
 	var bead := SphereMesh.new()
 	bead.radius = 0.45
