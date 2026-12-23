@@ -81,6 +81,7 @@ var zone_points := 0.0
 ## drops a little on scrapes. Higher flow = faster car, golden scarf trail,
 ## warmer screen: opt-in intensity for players who keep the chain going.
 var flow := 0.0
+var smashes := 0
 var flow_peak := 0.0
 var flow_label: Label
 var _zone_hint := -1
@@ -1293,6 +1294,16 @@ func _process(dt: float) -> void:
 				Sfx.play("chime")
 	_auto_recover(dt, speed)
 	_update_drift(dt, speed)
+	if driving and speed > 3.0:
+		var smashed: int = world.break_at(car.global_position, 1.5, car.velocity)
+		if smashed > 0:
+			# Satisfying, barely slows you: chunks fly, a little shake and crunch.
+			car.velocity *= pow(0.94, smashed)
+			cam.shake = maxf(cam.shake, 0.12)
+			Sfx.play("crash", -15.0)
+			smashes += smashed
+			if _drift_live:
+				drift_points += 100.0 * smashed
 	if driving and car.drifting and speed > 8.0:
 		flow = minf(1.0, flow + dt * 0.09)
 	else:

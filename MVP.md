@@ -41,6 +41,7 @@ Each mechanic gets a step in `tests/autopilot_test.gd` (or a new test there).
 - [x] Graphics overhaul: custom night sky (stars, haloed moon, pink skyline glow), rain-wet streets with neon smears, lit shopfronts + facade shading + flickering windows, blinking rooftop beacons, glossy car paint with faked neon reflections, sparks, drizzle, wider bloom + colour grade
 - [x] Detail pass: tyres sit on the road (rest height fixed, wheels poke out, contact-patch shadows), lumpy leafy trees with sway + street trees in planters, paved sidewalks, tarmac aggregate/cracks/patches/tyre tracks/manholes/zebra crossings, building ledges/frames/curtains/AC units/gravel roofs + rooftop clutter
 - [x] Drift direction: one-button driving (hold = drive, steer while holding = drift that lasts as long as you hold), drift score with chain multiplier (walls lose it), inside-line APEX BOOST pads on every corner, drift score pays bonus planks, rivals drift the big corners
+- [x] v0.22: breakable trees and street lamps (no hard colliders): hitting one hides it, bursts tumbling chunks (leaves + bark / metal + glowing glass), small shake and crunch, costs ~6% speed, +100 drift points mid-drift, regrows after 30 s; verifier: tree breaks and car keeps >80% speed
 - [x] v0.21: fast boulevard course - 9 corners (was 14), long straights, sweepers r45-90 m, 1.53 km lap, road 20 m, top speed 28 -> 40 m/s, light gantries over the straights, 2 tough right-handers for the e-brake, drift zones on the 3 biggest sweepers; drift trigger is now physical (asked-for lateral force > 24 m/s^2 for 0.25 s); verifiers: hard turn drifts at 20/28/36 m/s, gentle at top speed grips, <= 10 corners, gantries
 - [x] v0.20: reverse is back - pull the left stick down (or S / Down) with the drive button released: brakes, then backs up; verifier: stick down reverses
 - [x] v0.19 (Journey-inspired): golden-hour dusk (low sun, warm gold/rose sky with clouds, warm haze, warm skyline ring and grade), glowing golden motes drifting in the air instead of rain, floaty gliding jumps (air gravity 17 -> 12); cozy by default (light scrapes keep the drift combo, only a real smash ends it); opt-in intensity via FLOW (builds while drifting/apexes, up to +15% top speed, golden scarf trail, stronger speed blur, drops on scrapes); verifiers: flow builds, light scrape keeps combo
@@ -69,7 +70,7 @@ Each mechanic gets a step in `tests/autopilot_test.gd` (or a new test there).
 
 
 ## Handoff (for the next session)
-- Branch `claude/clever-tesla-yt2bq3`; the live site serves `dist/web` from it. Version is in `export_presets.cfg` (now 0.21.0 / code 21).
+- Branch `claude/clever-tesla-yt2bq3`; the live site serves `dist/web` from it. Version is in `export_presets.cfg` (now 0.22.0 / code 22).
 - Verify: `GODOT=<godot 4.3 binary> tools/verify.sh > build/verify_out.txt 2>&1; tail -9 build/verify_out.txt` (about 7 min). `tools/verify.sh quick` runs only parse + autopilot (about 2 min). Logs are in `build/verify/`.
 - Autopilot checks live in `tests/autopilot_test.gd` (phases: race, build, drift, brakes, autodrift, garage, ...). Add one per new mechanic.
 - Track: `LOOP_CTRL` + `CORNER_RADII` in `scripts/world.gd`; per-corner data is in `world.corners`. Check a new layout's fit/clearance offline before editing.

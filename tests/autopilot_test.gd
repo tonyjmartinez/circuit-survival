@@ -99,6 +99,8 @@ func walk_to(target: Vector3) -> float:
 
 
 var _gentle_drift := false
+var _smash_target: Dictionary = {}
+var _smash_v0 := 0.0
 
 
 func idle() -> void:
@@ -261,6 +263,34 @@ func _physics_process(_dt: float) -> void:
 			elif phase_frames == 100:
 				check("straightening out of a drift gives a drift boost", main.drift_boosts >= 1 and not main.car.drifting,
 					"%d drift boosts, drifting %s" % [main.drift_boosts, main.car.drifting])
+				idle()
+				goto("smash")
+		"smash":
+			# Drive straight into a street tree: it breaks away and the car keeps
+			# most of its speed.
+			if phase_frames == 1:
+				idle()
+				_smash_target = {}
+				for b in w.breakables:
+					if b.kind == "tree" and not b.broken and w.road_distance(b.pos) < w.ROAD_WIDTH * 0.5 + 6.0:
+						_smash_target = b
+						break
+				var tp: Vector3 = _smash_target.pos
+				var d0: Vector3 = (tp - w.point_at(w.nearest_index(tp))).normalized()
+				var start: Vector3 = tp - d0 * 14.0
+				place_car(start + Vector3(0, 0.05, 0), atan2(-d0.x, -d0.z))
+				main.car.velocity = d0 * 20.0
+				_smash_v0 = 0.0
+			elif phase_frames < 60:
+				Game.touch_gas = true
+				var tp2: Vector3 = _smash_target.pos
+				if _smash_v0 == 0.0 and Vector2(tp2.x - main.car.global_position.x, tp2.z - main.car.global_position.z).length() < 4.0:
+					_smash_v0 = Vector3(main.car.velocity.x, 0, main.car.velocity.z).length()
+			elif phase_frames == 60:
+				var v1: float = Vector3(main.car.velocity.x, 0, main.car.velocity.z).length()
+				check("hitting a tree breaks it away", _smash_target.broken and main.smashes >= 1, "smashes %d" % main.smashes)
+				check("smashing barely slows the car", _smash_v0 > 0.0 and v1 > _smash_v0 * 0.8,
+					"%.1f -> %.1f m/s" % [_smash_v0, v1])
 				idle()
 				goto("autodrift")
 		"autodrift":

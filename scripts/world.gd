@@ -160,6 +160,87 @@ void fragment() {
 	_multimesh(q, billboards, m, false)
 
 
+## --- Breakables: trees and street lamps snap away when you hit them ------
+var breakables: Array = []  # {pos, r, kind, parts:[[MultiMesh, idx, Transform3D]], broken, t}
+var _debris := {}           # kind -> Array[CPUParticles3D] pool
+var _debris_i := 0
+const REGROW_TIME := 30.0
+
+
+func _add_breakable(pos: Vector3, r: float, kind: String, parts: Array) -> void:
+	for pt in parts:
+		pt.append(pt[0].get_instance_transform(pt[1]))
+	breakables.append({"pos": pos, "r": r, "kind": kind, "parts": parts, "broken": false, "t": 0.0})
+
+
+## Break anything within `radius` of `pos`; returns how many broke.
+func break_at(pos: Vector3, radius: float, vel: Vector3) -> int:
+	var count := 0
+	for b in breakables:
+		if b.broken:
+			continue
+		var bp: Vector3 = b.pos
+		if Vector2(bp.x - pos.x, bp.z - pos.z).length() > b.r + radius:
+			continue
+		b.broken = true
+		b.t = 0.0
+		for pt in b.parts:
+			var hidden: Transform3D = pt[2]
+			pt[0].set_instance_transform(pt[1], Transform3D(Basis.from_scale(Vector3.ONE * 0.001), hidden.origin - Vector3(0, 60, 0)))
+		_burst(b.kind, bp, vel)
+		count += 1
+	return count
+
+
+func _burst(kind: String, at: Vector3, vel: Vector3) -> void:
+	if not _debris.has(kind):
+		var pool: Array = []
+		var cols: Array = [Color(0.38, 0.62, 0.46), Color(0.4, 0.28, 0.2)] if kind == "tree" else [Color(0.55, 0.55, 0.62), Color(1.0, 0.85, 0.6)]
+		for i in range(6):
+			var ps := CPUParticles3D.new()
+			ps.one_shot = true
+			ps.emitting = false
+			ps.amount = 28
+			ps.lifetime = 1.6
+			ps.explosiveness = 0.95
+			ps.local_coords = false
+			ps.spread = 55.0
+			ps.gravity = Vector3(0, -16, 0)
+			ps.initial_velocity_min = 5.0
+			ps.initial_velocity_max = 13.0
+			ps.angular_velocity_min = -540.0
+			ps.angular_velocity_max = 540.0
+			ps.scale_amount_min = 0.5
+			ps.scale_amount_max = 1.3
+			ps.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+			ps.emission_sphere_radius = 1.0
+			var bm := BoxMesh.new()
+			bm.size = Vector3(0.45, 0.3, 0.35) if kind == "tree" else Vector3(0.15, 0.6, 0.15)
+			ps.mesh = bm
+			ps.material_override = Game.mat(cols[0]) if i % 2 == 0 else (Game.mat(cols[1]) if kind == "tree" else Game.glow(cols[1], 2.0))
+			add_child(ps)
+			pool.append(ps)
+		_debris[kind] = pool
+	var pool2: Array = _debris[kind]
+	for j in range(2):  # two emitters: two colours of chunks
+		var ps2: CPUParticles3D = pool2[(_debris_i + j) % pool2.size()]
+		ps2.global_position = at + Vector3(0, 1.8 if kind == "tree" else 2.5, 0)
+		var dir := vel.normalized() * 0.8 + Vector3.UP
+		ps2.direction = dir.normalized()
+		ps2.restart()
+	_debris_i = (_debris_i + 2) % 6
+
+
+func _process(dt: float) -> void:
+	for b in breakables:
+		if b.broken:
+			b.t += dt
+			if b.t > REGROW_TIME:
+				b.broken = false
+				for pt in b.parts:
+					pt[0].set_instance_transform(pt[1], pt[2])
+
+
 func _build_gantries() -> void:
 	# Futuristic boulevard: glowing light gantries span the straights every
 	# ~70 m, so speed reads as gates flashing overhead (one draw call).
@@ -988,13 +1069,13 @@ func _build_lamps() -> void:
 	pole.bottom_radius = 0.14
 	pole.height = 5.0
 	pole.radial_segments = 6
-	_multimesh(pole, poles, Game.mat(Color(0.3, 0.3, 0.38)), false)
+	var pole_mmi := _multimesh(pole, poles, Game.mat(Color(0.3, 0.3, 0.38)), false)
 	var head := SphereMesh.new()
 	head.radius = 0.45
 	head.height = 0.6
 	head.radial_segments = 10
 	head.rings = 5
-	_multimesh(head, heads, Game.glow(Color(1.0, 0.85, 0.6), 3.0), false)
+	var head_mmi := _multimesh(head, heads, Game.glow(Color(1.0, 0.85, 0.6), 3.0), false)
 	# Volumetric light shafts: soft additive cones from each lamp head down to
 	# the road, catching the rain/haze (one draw call, MEDIUM and up).
 	var cone := CylinderMesh.new()
@@ -1023,6 +1104,9 @@ void fragment() {
 	var cm := ShaderMaterial.new()
 	cm.shader = csh
 	light_shafts = _multimesh(cone, shafts, cm, false)
+	for li in range(poles.size()):
+		var lp: Vector3 = poles[li].origin
+		_add_breakable(Vector3(lp.x, 0, lp.z), 0.5, "lamp", [[pole_mmi.multimesh, li], [head_mmi.multimesh, li], [light_shafts.multimesh, li]])
 	light_shafts.visible = Quality.level >= 1
 	Quality.changed.connect(func(_l: int, _n: String) -> void: light_shafts.visible = Quality.level >= 1)
 	# Fake light pools under every lamp: one draw call, zero lights.
@@ -1149,9 +1233,11 @@ func _build_trees() -> void:
 					blocked = true
 			if not blocked:
 				spots.append([c, _rng.randf_range(0.7, 0.95), true])
+	var recs: Array = []  # [pos, clump_from, clump_to, planter_idx]
 	for sp in spots:
 		var p: Vector2 = sp[0]
 		var sc: float = sp[1]
+		var c0 := clumps.size()
 		var yaw := _rng.randf() * TAU
 		trunks.append(Transform3D(Basis(Vector3.UP, yaw) * Basis.from_scale(Vector3(sc, sc * _rng.randf_range(0.9, 1.2), sc)), Vector3(p.x, 1.25 * sc, p.y)))
 		var base := Color(0.3, 0.62, 0.5).lerp(Color(0.38, 0.5, 0.75), _rng.randf()).lerp(Color(0.55, 0.65, 0.38), _rng.randf() * 0.4)
@@ -1167,17 +1253,11 @@ func _build_trees() -> void:
 				hy = 3.6 * sc
 			clumps.append(Transform3D(Basis(Vector3.UP, _rng.randf() * TAU) * Basis.from_scale(Vector3(cs, cs * 0.85, cs)), Vector3(p.x, hy, p.y) + off))
 			tints.append(Color(base.r * _rng.randf_range(0.9, 1.1), base.g * _rng.randf_range(0.9, 1.1), base.b, _rng.randf()))
+		var pi := -1
 		if sp[2]:
+			pi = planters.size()
 			planters.append(Transform3D(Basis(Vector3.UP, atan2(p.x, p.y)), Vector3(p.x, 0.12, p.y)))
-			var body := StaticBody3D.new()
-			var cshape := CollisionShape3D.new()
-			var cyl := CylinderShape3D.new()
-			cyl.radius = 0.35
-			cyl.height = 3.0
-			cshape.shape = cyl
-			body.position = Vector3(p.x, 1.5, p.y)
-			body.add_child(cshape)
-			add_child(body)
+		recs.append([Vector3(p.x, 0, p.y), c0, clumps.size(), pi])  # breakable: no collider
 	var leaf_sh := Shader.new()
 	leaf_sh.code = """
 shader_type spatial;
@@ -1251,11 +1331,19 @@ void fragment() {
 	trunk.bottom_radius = 0.3
 	trunk.height = 2.5
 	trunk.radial_segments = 8
-	_multimesh(trunk, trunks, bark, false)
+	var trunk_mmi := _multimesh(trunk, trunks, bark, false)
 	var planter := BoxMesh.new()
 	planter.size = Vector3(1.6, 0.24, 1.6)
-	_multimesh(planter, planters, Game.mat(Color(0.42, 0.4, 0.46)), false)
+	var planter_mmi := _multimesh(planter, planters, Game.mat(Color(0.42, 0.4, 0.46)), false)
 	trees = spots.size()
+	for ti in range(recs.size()):
+		var r: Array = recs[ti]
+		var parts: Array = [[trunk_mmi.multimesh, ti]]
+		for ci in range(r[1], r[2]):
+			parts.append([mm, ci])
+		if r[3] >= 0:
+			parts.append([planter_mmi.multimesh, r[3]])
+		_add_breakable(r[0], 0.9, "tree", parts)
 
 
 func _build_clouds() -> void:
