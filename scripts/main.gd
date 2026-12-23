@@ -77,6 +77,12 @@ var drift_total := 0         # banked this race
 var drift_best := 0
 var apex_hits := 0
 var zone_points := 0.0
+## FLOW (0..1): builds while you drift and hit apexes, eases off slowly,
+## drops a little on scrapes. Higher flow = faster car, golden scarf trail,
+## warmer screen: opt-in intensity for players who keep the chain going.
+var flow := 0.0
+var flow_peak := 0.0
+var flow_label: Label
 var _zone_hint := -1
 var _drift_time := 0.0
 var _drift_live := false
@@ -168,26 +174,34 @@ func _build_environment() -> void:
 	var sh := Shader.new()
 	sh.code = """
 shader_type sky;
-float h3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+// Golden-hour dusk: a low, soft sun, warm gold-peach horizon rising to rose
+// and deep blue-violet, sun haze and long wispy clouds. Calm and warm.
+float h2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(h2(i), h2(i + vec2(1, 0)), f.x), mix(h2(i + vec2(0, 1)), h2(i + vec2(1, 1)), f.x), f.y); }
 void sky() {
 	vec3 d = EYEDIR;
 	float h = d.y;
-	vec3 hor = vec3(0.42, 0.06, 0.32);
-	vec3 mid = vec3(0.05, 0.012, 0.1);
-	vec3 top = vec3(0.004, 0.002, 0.02);
-	vec3 col = mix(hor, mid, smoothstep(0.0, 0.16, h));
-	col = mix(col, top, smoothstep(0.14, 0.75, h));
-	col += vec3(0.12, 0.02, 0.1) * exp(-abs(h) * 40.0);  // thin hot band at the skyline
-	if (h < 0.0) col = mix(hor * 0.5, vec3(0.01, 0.0, 0.02), smoothstep(0.0, -0.25, h));
-	if (!AT_CUBEMAP_PASS) {
-		vec3 g = floor(d * 260.0);
-		float s = step(0.9975, h3(g)) * smoothstep(0.08, 0.35, h);
-		col += vec3(0.9, 0.85, 1.0) * s * (0.6 + 0.4 * sin(TIME * 2.0 + h3(g + 3.0) * 40.0));
+	vec3 sd = normalize(vec3(0.92, 0.075, -0.38));
+	float sdot = max(dot(d, sd), 0.0);
+	vec3 hor = vec3(1.0, 0.55, 0.3);
+	vec3 low = vec3(0.85, 0.38, 0.42);
+	vec3 mid = vec3(0.32, 0.18, 0.42);
+	vec3 top = vec3(0.06, 0.06, 0.2);
+	vec3 col = mix(hor, low, smoothstep(0.0, 0.1, h));
+	col = mix(col, mid, smoothstep(0.08, 0.32, h));
+	col = mix(col, top, smoothstep(0.3, 0.9, h));
+	col *= 0.8 + 0.5 * pow(sdot, 3.0);                        // brighter toward the sun
+	col += vec3(1.0, 0.6, 0.3) * pow(sdot, 12.0) * 0.6;       // sun haze
+	col += vec3(1.0, 0.85, 0.6) * pow(sdot, 200.0) * 1.5;     // glow
+	col += vec3(1.0, 0.95, 0.85) * smoothstep(0.9993, 0.9997, sdot) * 4.0;  // disc
+	if (!AT_CUBEMAP_PASS && h > 0.02) {
+		vec2 cp = d.xz / (h + 0.15) * vec2(1.2, 4.0);
+		float cl = smoothstep(0.55, 0.85, vn(cp * 1.3 + vec2(TIME * 0.01, 0.0)) * 0.7 + vn(cp * 4.0) * 0.3);
+		vec3 cc = mix(vec3(1.0, 0.62, 0.5), vec3(1.0, 0.85, 0.65), pow(sdot, 4.0));
+		col = mix(col, cc, cl * 0.55 * smoothstep(0.02, 0.12, h) * (1.0 - smoothstep(0.35, 0.7, h)));
 	}
-	vec3 md = normalize(vec3(0.32, 0.36, -0.88));
-	float m = max(dot(d, md), 0.0);
-	col += vec3(1.0, 0.95, 0.9) * smoothstep(0.99955, 0.99975, m) * 2.5;
-	col += vec3(0.5, 0.45, 0.8) * (pow(m, 900.0) * 0.6 + pow(m, 40.0) * 0.06);
+	if (h < 0.0) col = mix(hor * 0.6, vec3(0.2, 0.1, 0.12), smoothstep(0.0, -0.25, h));
 	COLOR = col;
 }
 """
@@ -198,8 +212,8 @@ void sky() {
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.45, 0.4, 0.7)
-	env.ambient_light_energy = 0.42
+	env.ambient_light_color = Color(0.85, 0.6, 0.6)
+	env.ambient_light_energy = 0.55
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_exposure = 1.05
@@ -213,10 +227,10 @@ void sky() {
 	env.set_glow_level(5, 0.7)  # wide soft halo around neon
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.13, 0.04, 0.2)
-	env.fog_density = 0.0055
+	env.fog_light_color = Color(0.75, 0.42, 0.36)
+	env.fog_density = 0.0042  # warm aerial haze: distance melts into the sunset
 	env.adjustment_enabled = true
-	env.adjustment_contrast = 1.16
+	env.adjustment_contrast = 1.08
 	env.adjustment_saturation = 1.12
 	env.fog_sky_affect = 0.0
 	var we := WorldEnvironment.new()
@@ -224,9 +238,9 @@ void sky() {
 	add_child(we)
 
 	var moon := DirectionalLight3D.new()
-	moon.light_color = Color(0.6, 0.65, 1.0)
-	moon.light_energy = 0.45
-	moon.rotation_degrees = Vector3(-55, 35, 0)
+	moon.light_color = Color(1.0, 0.72, 0.45)  # low golden sun
+	moon.light_energy = 0.95
+	moon.rotation_degrees = Vector3(-12, 112, 0)
 	# No real-time shadows: cars carry blob shadows and the night scene reads
 	# through neon and fake light pools instead (huge win on web/mobile).
 	moon.shadow_enabled = false
@@ -804,9 +818,9 @@ void fragment() {
 		c = acc / 6.0;
 	}
 	float l = dot(c, vec3(0.299, 0.587, 0.114));
-	c *= mix(vec3(0.82, 0.78, 1.18), vec3(1.07, 0.97, 0.9), smoothstep(0.08, 0.7, l));
-	c += vec3(0.07, 0.01, 0.14) * (1.0 - smoothstep(0.0, 0.3, l)) * 0.5;
-	c *= 1.0 - smoothstep(0.08, 0.5, r2) * 0.6;
+	c *= mix(vec3(0.9, 0.78, 1.05), vec3(1.1, 0.98, 0.84), smoothstep(0.08, 0.7, l));
+	c += vec3(0.08, 0.03, 0.08) * (1.0 - smoothstep(0.0, 0.3, l)) * 0.5;
+	c *= 1.0 - smoothstep(0.1, 0.55, r2) * 0.45;
 	float g = fract(sin(dot(floor(uv * vec2(960.0, 540.0)) + floor(TIME * 24.0) * 7.31, vec2(12.9898, 78.233))) * 43758.5453);
 	c += (g - 0.5) * 0.03;
 	COLOR = vec4(c, 1.0);
@@ -844,23 +858,35 @@ func _build_streaks() -> void:
 	_streaks.mesh = m
 	_streaks.material_override = Game.glow(Color(0.75, 0.9, 1.0), 1.2, 0.28)
 	cam.add_child(_streaks)
-	# Light drizzle around the camera (sells the wet streets); scaled by tier.
+	# Glowing golden motes drifting slowly through the air (Journey-style
+	# wonder dust). World-space so you fly through them; scaled by tier.
 	_rain = CPUParticles3D.new()
-	_rain.amount = 160
-	_rain.lifetime = 0.7
-	_rain.local_coords = true
-	_rain.position = Vector3(0, 7, -9)
+	_rain.amount = 140
+	_rain.lifetime = 5.0
+	_rain.local_coords = false
+	_rain.position = Vector3(0, 1.5, -18)
 	_rain.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
-	_rain.emission_box_extents = Vector3(16, 3, 14)
-	_rain.direction = Vector3(0.08, -1, 0.15)
-	_rain.spread = 2.0
-	_rain.gravity = Vector3.ZERO
-	_rain.initial_velocity_min = 24.0
-	_rain.initial_velocity_max = 30.0
-	var drop := BoxMesh.new()
-	drop.size = Vector3(0.02, 0.7, 0.02)
+	_rain.emission_box_extents = Vector3(26, 6, 26)
+	_rain.direction = Vector3(0.3, 1, 0)
+	_rain.spread = 60.0
+	_rain.gravity = Vector3(0.15, 0.05, 0)
+	_rain.initial_velocity_min = 0.2
+	_rain.initial_velocity_max = 0.8
+	_rain.scale_amount_min = 0.5
+	_rain.scale_amount_max = 1.4
+	var sc := Curve.new()
+	sc.add_point(Vector2(0, 0))
+	sc.add_point(Vector2(0.2, 1))
+	sc.add_point(Vector2(0.8, 1))
+	sc.add_point(Vector2(1, 0))
+	_rain.scale_amount_curve = sc
+	var drop := SphereMesh.new()
+	drop.radius = 0.06
+	drop.height = 0.12
+	drop.radial_segments = 6
+	drop.rings = 3
 	_rain.mesh = drop
-	_rain.material_override = Game.glow(Color(0.7, 0.8, 1.0), 0.8, 0.22)
+	_rain.material_override = Game.glow(Color(1.0, 0.8, 0.45), 3.0)
 	cam.add_child(_rain)
 	Quality.changed.connect(func(_l: int, _n: String) -> void: _apply_rain())
 	_apply_rain()
@@ -868,7 +894,7 @@ func _build_streaks() -> void:
 
 func _apply_rain() -> void:
 	_rain.emitting = Quality.level >= 1
-	_rain.amount = 160 if Quality.level >= 2 else 70
+	_rain.amount = 140 if Quality.level >= 2 else 60
 
 
 func drift_mult() -> int:
@@ -905,6 +931,7 @@ func _update_drift(dt: float, speed: float) -> void:
 			if _apex_cd[i] <= 0.0 and _flat_dist(car.global_position, ap) < 3.4:
 				_apex_cd[i] = 5.0
 				apex_hits += 1
+				flow = minf(1.0, flow + 0.15)
 				drift_points += 250.0 * drift_mult()
 				car.boost_time = maxf(car.boost_time, 1.2 * car.nitro)
 				Sfx.play("turbo", -4.0)
@@ -981,7 +1008,10 @@ func cancel_race(reason: String) -> void:
 # --- Events ----------------------------------------------------------------
 
 func _on_crash(impact: float) -> void:
-	if _drift_live and impact > 3.0:
+	# Cozy: light scrapes cost a little flow, only a real smash ends the drift.
+	if impact > 3.0:
+		flow = maxf(0.0, flow - (0.15 if impact < 9.0 else 0.4))
+	if _drift_live and impact > 9.0:
 		_drift_live = false
 		drift_points = 0.0
 		_drift_time = 0.0
@@ -1111,6 +1141,10 @@ func _build_hud() -> void:
 	goal_label.offset_top = 16
 	goal_label.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 
+	flow_label = _make_label(root, 20, Color(1.0, 0.85, 0.5), HORIZONTAL_ALIGNMENT_CENTER)
+	flow_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	flow_label.offset_top = -64
+	flow_label.offset_bottom = -36
 	drift_label = _make_label(root, 30, Color(1.0, 0.45, 0.8), HORIZONTAL_ALIGNMENT_CENTER)
 	drift_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	drift_label.offset_top = -120
@@ -1259,8 +1293,18 @@ func _process(dt: float) -> void:
 				Sfx.play("chime")
 	_auto_recover(dt, speed)
 	_update_drift(dt, speed)
+	if driving and car.drifting and speed > 8.0:
+		flow = minf(1.0, flow + dt * 0.09)
+	else:
+		flow = maxf(0.0, flow - dt * 0.025)
+	flow_peak = maxf(flow_peak, flow)
+	car.flow_mult = 1.0 + 0.15 * flow
+	var lvl := int(flow * 3.0 + 0.001)
+	var bar := int(flow * 10.0 + 0.5)
+	flow_label.text = ("FLOW %d   [%s%s]" % [lvl, "=".repeat(bar), " ".repeat(10 - bar)]) if flow > 0.02 else ""
+	flow_label.modulate = Color(1.0, 0.85, 0.5).lerp(Color(1.0, 0.55, 0.9), flow)
 	if _grade_mat:
-		var want := clampf((speed - 27.0) / 8.0, 0.0, 0.6) + (0.6 if driving and car.boost_time > 0.0 else 0.0)
+		var want := clampf((speed - 27.0) / 8.0, 0.0, 0.6) * 0.5 + flow * 0.25 + (0.6 if driving and car.boost_time > 0.0 else 0.0)
 		_blur = lerpf(_blur, minf(want, 1.0), 1.0 - exp(-4.0 * dt))
 		_grade_mat.set_shader_parameter("blur", _blur)
 	if driving and Input.is_action_just_pressed("reset_car"):

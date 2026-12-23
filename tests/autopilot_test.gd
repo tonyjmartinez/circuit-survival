@@ -156,6 +156,7 @@ func _physics_process(_dt: float) -> void:
 				check("planks awarded by place + drift bonus", Game.planks == main.REWARDS[main.last_place - 1] + dbonus,
 					"%d planks, drift score %d (+%d)" % [Game.planks, main.drift_total, dbonus])
 				check("racing line drifts score points", main.drift_total > 0, "%d pts" % main.drift_total)
+				check("drifting builds FLOW (faster car)", main.flow_peak > 0.15, "peak flow %.2f" % main.flow_peak)
 				check("drifting lays skid marks", main.car.skids_laid > 20, "%d segments" % main.car.skids_laid)
 				check("animated billboards on the towers", main.world.billboards.size() >= 8, "%d" % main.world.billboards.size())
 				goto("avoid")
@@ -250,6 +251,11 @@ func _physics_process(_dt: float) -> void:
 				check("drift zones on the sweepers pay double", w.drift_zones.size() >= 3 and main.zone_points > 0.0,
 					"%d zones, %d zone pts" % [w.drift_zones.size(), int(main.zone_points)])
 				check("drift charge shows boost sparks", main.car.mt_level() >= 1, "level %d" % main.car.mt_level())
+				# Cozy: a light scrape costs a little flow but keeps the drift combo.
+				var f0: float = main.flow
+				main._on_crash(5.0)
+				check("light scrape keeps the drift combo (cozy)", main._drift_live and main.flow < f0 + 0.001,
+					"combo %s, flow %.2f -> %.2f" % [main._drift_live, f0, main.flow])
 				Game.touch_move = Vector2.ZERO  # straighten: catch the slide, keep driving
 			elif phase_frames == 100:
 				check("straightening out of a drift gives a drift boost", main.drift_boosts >= 1 and not main.car.drifting,

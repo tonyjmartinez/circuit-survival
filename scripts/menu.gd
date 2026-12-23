@@ -37,7 +37,7 @@ func _ready() -> void:
 	_title = _label("CIRCUIT SURVIVAL", 64, PINK)
 	_title.add_theme_constant_override("outline_size", 14)
 	_title.add_theme_color_override("font_outline_color", Color(0.25, 0.0, 0.3))
-	_tag = _label("Drift the neon city. Chain combos. Build stunts. Upgrade your ride.", 20, Color(0.85, 0.9, 1.0))
+	_tag = _label("Drift the sunset city. Find your flow. Build stunts. Upgrade your ride.", 20, Color(0.85, 0.9, 1.0))
 	_box.add_child(_title)
 	_box.add_child(_tag)
 	_box.add_child(_spacer(10))
@@ -166,7 +166,7 @@ func _toggle_help() -> void:
 		_help.text = "Hold DRIVE to go. Left stick: steer - gentle turns grip; hold a hard turn at speed to drift\nE-BRAKE: tap it into the orange E-BRAKE corners to kick the car sideways\nHOP OUT to walk, walk to your car to get back in"
 	else:
 		_help.text = "Hold W to drive     A / D steer: gentle turns grip; hold a hard turn at speed to drift\nSPACE  e-brake: use it on the three orange E-BRAKE corners\nE  hop out / in     R  back on track     M  music     Q  graphics     Esc  pause"
-	_help.text += "\n\nDrift to score: longer drifts climb the multiplier, walls lose it. Straighten out of a long drift for a boost - sparks go blue, orange, pink as it charges.\nCross the glowing chevron pads on the inside of corners while drifting for an APEX BOOST.\nDrive into the glowing RACE arch to start a race - your drift score pays bonus planks.\nPlace well to win planks, then stop on a blue plate in the stunt park to build ramps and boosts.\nSpend planks at the GARAGE to upgrade engine, tyres and nitro."
+	_help.text += "\n\nDrift to score: longer drifts climb the multiplier; only a real smash loses it.\nKeep drifting to build FLOW - a faster car and a golden trail. Scrapes cost a little flow. Straighten out of a long drift for a boost - sparks go blue, orange, pink as it charges.\nCross the glowing chevron pads on the inside of corners while drifting for an APEX BOOST.\nDrive into the glowing RACE arch to start a race - your drift score pays bonus planks.\nPlace well to win planks, then stop on a blue plate in the stunt park to build ramps and boosts.\nSpend planks at the GARAGE to upgrade engine, tyres and nitro."
 
 
 func _toggle_music() -> void:

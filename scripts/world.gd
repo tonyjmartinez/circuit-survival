@@ -242,7 +242,7 @@ void fragment() {
 	float u = UV.x * 360.0;
 	float v = 1.0 - UV.y;            // 0 bottom .. 1 top
 	float y = v * 260.0 - 20.0;      // metres above ground (ring sits slightly low)
-	vec3 sky = mix(vec3(0.16, 0.03, 0.2), vec3(0.01, 0.0, 0.04), smoothstep(0.0, 120.0, y));
+	vec3 sky = mix(vec3(1.0, 0.55, 0.32), vec3(0.32, 0.18, 0.42), smoothstep(0.0, 160.0, y));
 	vec3 c = sky;
 	// Two layers of buildings: far (hazier) and near.
 	for (int layer = 0; layer < 2; layer++) {
@@ -254,13 +254,13 @@ void fragment() {
 			float win = step(0.3, w.x) * step(w.x, 0.75) * step(0.3, w.y) * step(w.y, 0.75);
 			float lit = step(0.62, h2(vec2(floor(u * sc * 6.0), floor(y / 2.6)) + float(layer) * 7.0));
 			vec3 wc = mix(vec3(1.0, 0.7, 0.45), vec3(0.5, 0.75, 1.0), step(0.5, h(col * 3.1)));
-			vec3 bcol = layer == 0 ? vec3(0.05, 0.02, 0.09) : vec3(0.025, 0.01, 0.05);
+			vec3 bcol = layer == 0 ? vec3(0.55, 0.3, 0.32) : vec3(0.3, 0.16, 0.22);
 			c = bcol + wc * win * lit * (layer == 0 ? 0.35 : 0.6);
 			c += vec3(1.0, 0.2, 0.7) * step(bh - 0.8, y) * 0.6 * step(0.7, h(col * 7.7));  // roof neon
 		}
 	}
 	// Haze toward the ground, matching the fog colour.
-	c = mix(c, vec3(0.13, 0.04, 0.2), (1.0 - smoothstep(-10.0, 60.0, y)) * 0.55);
+	c = mix(c, vec3(0.9, 0.52, 0.4), (1.0 - smoothstep(-10.0, 60.0, y)) * 0.55);
 	ALBEDO = c;
 }
 """

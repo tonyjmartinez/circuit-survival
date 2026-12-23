@@ -26,7 +26,7 @@ const MAX_STEER := 0.55
 const GRIP := 32.0
 const DRIFT_GRIP := 12.0
 const GRAVITY := 24.0
-const AIR_GRAVITY := 17.0  # floatier jumps
+const AIR_GRAVITY := 12.0  # floaty, gliding jumps
 const STEER_RATE := 3.3
 const STEER_RETURN := 7.0
 const OFFROAD_FACTOR := 0.7
@@ -48,6 +48,7 @@ var drifting := false  # player drift state (one-button model)
 var mt_charge := 0.0
 var _db := 0.0
 var _commit_t := 0.0
+var flow_mult := 1.0  # FLOW raises top speed (set by main)
 var _yaw_rate := 0.0
 var _neutral_t := 0.0
 # Stats (garage upgrades raise these for the player; see apply_upgrades)
@@ -528,7 +529,9 @@ void fragment() { ALBEDO = COLOR.rgb * COLOR.a * 2.2; }
 	if n < 2:
 		return
 	var col := body_color.lightened(0.3)
-	if is_player:
+	if is_player and not drifting:
+		col = Color(1.0, 0.78, 0.4)  # golden FLOW scarf
+	elif is_player:
 		col = Color(1.0, 0.25, 0.45) if drift_charge < 1.0 else (Color(0.3, 1.0, 1.0) if drift_charge < 2.0 else Color(1.0, 0.85, 0.4))
 	for side in range(2):
 		_trail.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
@@ -730,7 +733,7 @@ func _physics_process(dt: float) -> void:
 		var rd: Array = world.road_distance_near(global_position, _road_idx)
 		_road_idx = rd[1]
 		offroad = rd[0] > 8.6
-	var vmax := top_speed * (OFFROAD_FACTOR if offroad else 1.0)
+	var vmax := top_speed * flow_mult * (OFFROAD_FACTOR if offroad else 1.0)
 	if boost_time > 0.0:
 		boost_time -= dt
 		vmax = top_speed * _boost_cap
@@ -812,7 +815,7 @@ func _physics_process(dt: float) -> void:
 		velocity.y = -0.5
 		floor_snap_length = 0.4
 	else:
-		velocity.y -= (AIR_GRAVITY if velocity.y > -6.0 else GRAVITY) * dt
+		velocity.y -= (AIR_GRAVITY if velocity.y > -9.0 else GRAVITY) * dt
 		floor_snap_length = 0.0
 
 	var pre := Vector2(velocity.x, velocity.z).length()
@@ -859,7 +862,7 @@ func _physics_process(dt: float) -> void:
 	forward_speed = f
 	sliding = grounded and absf(l) > 2.5 and absf(f) > 4.0
 	_lay_skids(grounded and (sliding or (drifting and absf(f) > 6.0)))
-	_update_trail(ebrake and grounded and absf(f) > 8.0)
+	_update_trail((ebrake or flow_mult > 1.04) and grounded and absf(f) > 8.0)
 	_update_visuals(dt, f, lat_acc, long_acc, braking or ebrake)
 
 
