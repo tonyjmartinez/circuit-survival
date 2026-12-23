@@ -8,18 +8,30 @@ extends Node3D
 
 const ROAD_WIDTH := 14.0
 ## Drift circuit through the city: corner points (travel order) and the arc
-## radius at each. Fast sweepers (big radius), sharp corners, S-bends and a
-## hairpin, with a long start straight.
+## radius at each. Flowing S-bends that alternate left/right, a few sharp
+## corners and a hairpin, with a long start straight.
 const LOOP_CTRL := [
-	Vector2(70, -35.4), Vector2(100, -118), Vector2(62, -178), Vector2(120, -238),
-	Vector2(40, -282), Vector2(-40, -262), Vector2(-70, -200), Vector2(-20, -180),
-	Vector2(-95, -150), Vector2(-62, -100), Vector2(-150, -92), Vector2(-170, -35.4),
+	Vector2(70, -35.4),
+	Vector2(100, -100),
+	Vector2(68, -150),
+	Vector2(118, -190),
+	Vector2(92, -232),
+	Vector2(118, -278),
+	Vector2(20, -262),
+	Vector2(-30, -290),
+	Vector2(-85, -262),
+	Vector2(-58, -205),
+	Vector2(-112, -172),
+	Vector2(-78, -120),
+	Vector2(-135, -100),
+	Vector2(-165, -35.4),
 ]
-const CORNER_RADII := [26.0, 45.0, 30.0, 16.0, 38.0, 12.0, 14.0, 10.0, 16.0, 13.0, 20.0, 14.0]
+const CORNER_RADII := [20.0, 30.0, 18.0, 16.0, 14.0, 9.0, 26.0, 12.0, 16.0, 22.0, 14.0, 20.0, 14.0, 12.0]
 const SHARP_DEG := 75.0
 ## Per-corner geometry, filled in _ready: {c, din, dout, r, t, deg, inward, apex}
 var corners: Array = []
 var wet_reflect: MeshInstance3D
+var light_shafts: MultiMeshInstance3D
 const START_LINE := Vector3(-30, 0, -35.4)  # on the spline; race goes +x here
 const START_LINE_2D := Vector2(-30, -35.4)
 
@@ -283,7 +295,7 @@ void fragment() {
 	var xw := PackedVector2Array()
 	var xd := PackedVector2Array()
 	for k in corners:
-		if k.deg > SHARP_DEG:
+		if k.deg > SHARP_DEG and xw.size() < 12:
 			xw.append(k.c - k.din * (k.t + 6.0))
 			xd.append(k.din)
 	while xw.size() < 12:
@@ -724,6 +736,36 @@ func _build_lamps() -> void:
 	head.radial_segments = 10
 	head.rings = 5
 	_multimesh(head, heads, Game.glow(Color(1.0, 0.85, 0.6), 3.0), false)
+	# Volumetric light shafts: soft additive cones from each lamp head down to
+	# the road, catching the rain/haze (one draw call, MEDIUM and up).
+	var cone := CylinderMesh.new()
+	cone.top_radius = 0.35
+	cone.bottom_radius = 3.4
+	cone.height = 4.8
+	cone.radial_segments = 14
+	cone.rings = 1
+	cone.cap_top = false
+	cone.cap_bottom = false
+	var shafts: Array[Transform3D] = []
+	for hx in heads:
+		shafts.append(Transform3D(Basis(), hx.origin - Vector3(0, 2.45, 0)))
+	var csh := Shader.new()
+	csh.code = """
+shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
+varying float hgt;
+void vertex() { hgt = VERTEX.y / 4.8 + 0.5; }
+void fragment() {
+	float edge = pow(clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 1.6);
+	float fade = smoothstep(0.0, 0.35, hgt) * (0.35 + 0.65 * hgt);
+	ALBEDO = vec3(1.0, 0.78, 0.5) * edge * fade * 0.16;
+}
+"""
+	var cm := ShaderMaterial.new()
+	cm.shader = csh
+	light_shafts = _multimesh(cone, shafts, cm, false)
+	light_shafts.visible = Quality.level >= 1
+	Quality.changed.connect(func(_l: int, _n: String) -> void: light_shafts.visible = Quality.level >= 1)
 	# Fake light pools under every lamp: one draw call, zero lights.
 	var pools: Array[Transform3D] = []
 	for h in heads:
@@ -969,7 +1011,7 @@ func _build_clouds() -> void:
 			Game.sphere(c, _rng.randf_range(8, 14), Vector3(k * 10.0 - 15.0, _rng.randf_range(-2, 3), _rng.randf_range(-4, 4)), white, false, 0.6)
 
 
-func _multimesh(mesh: Mesh, xforms: Array[Transform3D], material: Material, shadows: bool) -> void:
+func _multimesh(mesh: Mesh, xforms: Array[Transform3D], material: Material, shadows: bool) -> MultiMeshInstance3D:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.mesh = mesh
@@ -981,6 +1023,7 @@ func _multimesh(mesh: Mesh, xforms: Array[Transform3D], material: Material, shad
 	mmi.material_override = material
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mmi)
+	return mmi
 
 
 func _build_walls() -> void:

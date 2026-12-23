@@ -92,6 +92,9 @@ func walk_to(target: Vector3) -> float:
 	return d.length()
 
 
+var _gentle_drift := false
+
+
 func idle() -> void:
 	Game.touch_move = Vector2.ZERO
 	Game.touch_gas = false
@@ -277,6 +280,33 @@ func _physics_process(_dt: float) -> void:
 			elif phase_frames == 140:
 				check("releasing the e-brake fires a turbo", main.mini_turbos >= 1 and main.car.boost_time > 0.0,
 					"%d mini-turbos" % main.mini_turbos)
+				goto("autodrift")
+		"autodrift":
+			# One drive button: gentle steering must grip, a sharp turn at speed
+			# must break into a drift on its own (no brake buttons touched).
+			var s2: int = w.start_idx + 40
+			var t3: Vector3 = w.tangent_at(s2)
+			if phase_frames == 1 or phase_frames == 45:
+				idle()
+				place_car(w.point_at(s2) + Vector3(0, 0.05, 0), atan2(-t3.x, -t3.z))
+				main.car.velocity = t3 * 22.0
+				main.car.drifting = false
+				main.car.boost_time = 0.0
+			elif phase_frames < 40:
+				Game.touch_gas = true
+				Game.touch_move = Vector2(0.3, 0)
+				if main.car.drifting:
+					_gentle_drift = true
+			elif phase_frames == 40:
+				check("gentle steering grips (no auto drift)", not _gentle_drift, "drifted: %s" % _gentle_drift)
+			elif phase_frames < 70:
+				Game.touch_gas = true
+				Game.touch_move = Vector2(1.0, 0)
+			elif phase_frames == 70:
+				var hv: Vector3 = main.car.velocity
+				hv.y = 0.0
+				check("sharp turn on the drive button auto-drifts", main.car.drifting and hv.length() > 12.0,
+					"drifting %s at %.1f m/s" % [main.car.drifting, hv.length()])
 				idle()
 				place_car(Vector3(0, 0.05, -3), 0.0)  # back to the open yard
 				goto("garage")
@@ -319,6 +349,17 @@ func _physics_process(_dt: float) -> void:
 				check("sound: effects built, music loop rendered, gameplay plays sounds",
 					Sfx.streams.size() >= 12 and Sfx.music.stream != null and peak > 0.2 and peak < 1.0 and Sfx.played > 10,
 					"%d sfx, music peak %.2f, %d played" % [Sfx.streams.size(), peak, Sfx.played])
+				var lefts := 0
+				var rights := 0
+				for k in main.world.corners:
+					if k.deg < 30.0:
+						continue
+					if k.sign > 0.0:
+						rights += 1
+					else:
+						lefts += 1
+				check("course mixes left and right turns", mini(lefts, rights) >= 5 and main.world.corners.size() >= 12,
+					"%d left, %d right" % [lefts, rights])
 				check("warning signs mark the sharp corners", main.world.corner_signs >= 6, "%d signs" % main.world.corner_signs)
 				check("lap split shown during the race", main.lap_splits.size() >= 1, str(main.lap_splits))
 				var wb: float = main.car._all_wheels[0].global_position.y - main.car.WHEEL_R

@@ -41,6 +41,7 @@ Each mechanic gets a step in `tests/autopilot_test.gd` (or a new test there).
 - [x] Graphics overhaul: custom night sky (stars, haloed moon, pink skyline glow), rain-wet streets with neon smears, lit shopfronts + facade shading + flickering windows, blinking rooftop beacons, glossy car paint with faked neon reflections, sparks, drizzle, wider bloom + colour grade
 - [x] Detail pass: tyres sit on the road (rest height fixed, wheels poke out, contact-patch shadows), lumpy leafy trees with sway + street trees in planters, paved sidewalks, tarmac aggregate/cracks/patches/tyre tracks/manholes/zebra crossings, building ledges/frames/curtains/AC units/gravel roofs + rooftop clutter
 - [x] Drift direction: one-button driving (hold = drive, steer while holding = drift that lasts as long as you hold), drift score with chain multiplier (walls lose it), inside-line APEX BOOST pads on every corner, drift score pays bonus planks, rivals drift the big corners
+- [x] v0.14: 14-corner course with alternating S-bends (9 left / 5 right, the most a loop allows without crossing), auto-drift only on sharp steering (gentle steering grips), speed-sensitive steering, volumetric lamp light shafts; new verifiers: auto-drift on sharp turn, no drift on gentle turn, course left/right mix
 - [x] Graphics leap: sculpted smooth-shell sports car with reflective glass canopy, art-deco tower setbacks + spires, screen-space wet-road neon reflections with puddles (HIGH/ULTRA)
 - [x] Two brakes: S trail-brake (slows, keeps the slide) and SPACE e-brake (hold through a turn to charge a 3-level mini-turbo, blue/orange/pink sparks, release to fire); smoother drift (blended grip, smoothed yaw)
 - [x] Darker night look: lower ambient, deeper fog, harder vignette; sleek glass towers, neon corner edges and crown lines, glossy windows
@@ -58,3 +59,13 @@ Each mechanic gets a step in `tests/autopilot_test.gd` (or a new test there).
 - [ ] Release-signed APK with a persistent keystore (needs Tony: keep a key safe)
 - [ ] Worker serving `main` after merge (needs Tony: merge, then set `GIT_REF=main`)
 - [ ] Real-device pass on a phone + tablet (needs Tony)
+
+
+## Handoff (for the next session)
+- Branch `claude/clever-tesla-yt2bq3`; the live site serves `dist/web` from it. Version is in `export_presets.cfg` (now 0.14.0 / code 14).
+- Verify: `GODOT=<godot 4.3 binary> tools/verify.sh > build/verify_out.txt 2>&1; tail -9 build/verify_out.txt` (about 7 min). `tools/verify.sh quick` runs only parse + autopilot (about 2 min). Logs are in `build/verify/`.
+- Autopilot checks live in `tests/autopilot_test.gd` (phases: race, build, drift, brakes, autodrift, garage, ...). Add one per new mechanic.
+- Track: `LOOP_CTRL` + `CORNER_RADII` in `scripts/world.gd`; per-corner data is in `world.corners`. Check a new layout's fit/clearance offline before editing.
+- Driving: `car.gd` `_inputs()` (drive / auto-drift / brake / e-brake); physics is in `_physics_process` (drift blend `_db`, smoothed yaw, mini-turbo `mt_charge`).
+- Look: towers shader `_tower_material()`, wet reflections `_wet_material()`, colour grade `main.gd _build_grade()`, car body `car.gd _loft()`.
+- Open for 1.0 (needs Tony): release keystore, merge to main + set GIT_REF=main, real-device test.

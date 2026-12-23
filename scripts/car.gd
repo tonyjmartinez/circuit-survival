@@ -17,6 +17,7 @@ const MAX_SPEED := 34.0
 const REVERSE_MAX := 10.0
 const ACCEL := 17.0
 const BRAKE := 34.0
+const AUTO_DRIFT_STEER := 0.55  # steer input that kicks a drive-button drift
 const COAST := 2.5
 const WHEELBASE := 2.6
 const MAX_STEER := 0.55
@@ -554,7 +555,8 @@ func _inputs() -> Array:
 		var hand := Game.is_ebrake()
 		var f0 := forward_speed
 		# Into a drift: drive + steer at speed, trail-brake + steer, or yank the e-brake.
-		if (btn and f0 > 9.0 and absf(steer_in) > 0.25) or (brk and f0 > 12.0 and absf(steer_in) > 0.35) or (hand and f0 > 6.0 and absf(steer_in) > 0.15):
+		# Auto-drift: gentle steering grips, a sharp turn at speed breaks into a slide.
+		if (btn and f0 > 9.0 and absf(steer_in) > AUTO_DRIFT_STEER) or (brk and f0 > 12.0 and absf(steer_in) > 0.35) or (hand and f0 > 6.0 and absf(steer_in) > 0.15):
 			drifting = true
 		if drifting:
 			if not (btn or brk or hand) or f0 < 5.0:
@@ -633,7 +635,8 @@ func _physics_process(dt: float) -> void:
 	var ebrake: bool = inp[3]
 	var hand: bool = inp[4] if inp.size() > 4 else false
 	_db = move_toward(_db, 1.0 if ebrake else 0.0, dt * (5.0 if ebrake else 2.5))  # drift blend: no snapping
-	var rate := STEER_RATE if absf(steer_target) > absf(_steer) else STEER_RETURN
+	# Steering is quick at low speed and calmer at high speed (less twitchy).
+	var rate := (STEER_RATE if absf(steer_target) > absf(_steer) else STEER_RETURN) * lerpf(1.25, 0.8, clampf(forward_speed / MAX_SPEED, 0.0, 1.0))
 	_steer = move_toward(_steer, steer_target, rate * dt)
 
 	var fwd := -global_transform.basis.z
