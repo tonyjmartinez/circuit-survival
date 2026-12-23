@@ -67,6 +67,12 @@ func drive_to(target: Vector3, max_speed: float, stop := false) -> float:
 	var brake := speed > desired + 1.5
 	Game.touch_move = Vector2(clampf(-ang * 2.5, -1, 1), -1.0 if brake else 0.0)
 	Game.touch_gas = speed < desired - 0.3 and not brake
+	# Like a player: tap the e-brake into the marked tough corners.
+	Game.touch_ebrake = false
+	if main.race_state == "racing" and speed > 12.0:
+		for k in main.world.corners:
+			if k.tough and Vector2(car.global_position.x, car.global_position.z).distance_to(k.apex) < 16.0:
+				Game.touch_ebrake = true
 	return to.length()
 
 
@@ -255,10 +261,10 @@ func _physics_process(_dt: float) -> void:
 			# taps must grip; only a held sharp turn at speed drifts.
 			var s2: int = w.start_idx + 40
 			var t3: Vector3 = w.tangent_at(s2)
-			var seg := [[0.3, "gentle"], [0.6, "medium"], [1.0, "tap"], [1.0, "sharp"]]
-			var k: int = mini(phase_frames / 40, 3)
+			var seg := [[0.3, "gentle"], [0.6, "medium"], [1.0, "tap"], [1.0, "sharp"], [0.4, "ebrake"]]
+			var k: int = mini(phase_frames / 40, 4)
 			var lf: int = phase_frames % 40
-			if phase_frames >= 160:
+			if phase_frames >= 200:
 				idle()
 				place_car(Vector3(0, 0.05, -3), 0.0)  # back to the open yard
 				goto("garage")
@@ -273,12 +279,16 @@ func _physics_process(_dt: float) -> void:
 				Game.touch_gas = true
 				var on: bool = seg[k][1] != "tap" or lf < 13  # a tap is ~0.2 s at full lock
 				Game.touch_move = Vector2(seg[k][0] if on else 0.0, 0)
+				Game.touch_ebrake = seg[k][1] == "ebrake" and lf < 20
 				if main.car.drifting:
 					_gentle_drift = true
 			elif lf == 36:
 				var name: String = seg[k][1]
 				if name == "sharp":
 					check("held sharp turn at speed drifts", _gentle_drift, "drifted: %s" % _gentle_drift)
+				elif name == "ebrake":
+					check("e-brake kicks a drift on a moderate turn", _gentle_drift and main.car.forward_speed > 8.0,
+						"drifted: %s, %.1f m/s" % [_gentle_drift, main.car.forward_speed])
 				else:
 					check("%s steering grips (no auto drift)" % name, not _gentle_drift, "drifted: %s" % _gentle_drift)
 		"garage":
@@ -331,7 +341,7 @@ func _physics_process(_dt: float) -> void:
 						lefts += 1
 				check("course mixes left and right turns", mini(lefts, rights) >= 5 and main.world.corners.size() >= 12,
 					"%d left, %d right" % [lefts, rights])
-				check("warning signs mark the sharp corners", main.world.corner_signs >= 6, "%d signs" % main.world.corner_signs)
+				check("E-BRAKE boards mark the tough corners", main.world.corner_signs == main.world.TOUGH_CORNERS.size(), "%d signs" % main.world.corner_signs)
 				check("lap split shown during the race", main.lap_splits.size() >= 1, str(main.lap_splits))
 				var wb: float = main.car._all_wheels[0].global_position.y - main.car.WHEEL_R
 				check("apex pads on the corners", main.world.apexes.size() >= 10, "%d pads, %d hit" % [main.world.apexes.size(), main.apex_hits])

@@ -18,7 +18,7 @@ planks, build ramps and boost pads, then launch off what you built.
 Progress saves automatically (`user://save_v3.json`, IndexedDB on web).
 
 ## Controls
-One button: hold W / Space (or DRIVE on touch) to drive. Gentle turns grip; hold a hard turn at speed to drift, straighten to catch it and get a boost.
+Hold W (or DRIVE on touch) to drive. Gentle turns grip; hold a hard turn at speed to drift, straighten to catch it and get a boost. Space (or E-BRAKE) is an e-brake for the three orange E-BRAKE corners.
 R resets the car onto the track (also automatic mid-race if you're stuck or far off-road).
 | | Keyboard | Touch (landscape) |
 |---|---|---|

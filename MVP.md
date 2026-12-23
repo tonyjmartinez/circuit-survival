@@ -41,6 +41,7 @@ Each mechanic gets a step in `tests/autopilot_test.gd` (or a new test there).
 - [x] Graphics overhaul: custom night sky (stars, haloed moon, pink skyline glow), rain-wet streets with neon smears, lit shopfronts + facade shading + flickering windows, blinking rooftop beacons, glossy car paint with faked neon reflections, sparks, drizzle, wider bloom + colour grade
 - [x] Detail pass: tyres sit on the road (rest height fixed, wheels poke out, contact-patch shadows), lumpy leafy trees with sway + street trees in planters, paved sidewalks, tarmac aggregate/cracks/patches/tyre tracks/manholes/zebra crossings, building ledges/frames/curtains/AC units/gravel roofs + rooftop clutter
 - [x] Drift direction: one-button driving (hold = drive, steer while holding = drift that lasts as long as you hold), drift score with chain multiplier (walls lose it), inside-line APEX BOOST pads on every corner, drift score pays bonus planks, rivals drift the big corners
+- [x] v0.18: less sensitive driving (soft steering centre curve, slower steer rate, calmer drift yaw, drift trigger 0.9 lock held 0.4 s), fewer sharp turns (all corners widened except 3 tough ones), e-brake back (Space / touch E-BRAKE) for the 3 orange E-BRAKE corners; graphics: interior-mapped 3D rooms behind lit windows (HIGH/ULTRA), red/white street-circuit barriers with neon tops on every corner, far skyline ring, ACES tonemapping, taller drift-zone gates; verifiers: e-brake kicks a drift, race autopilot e-brakes the tough corners
 - [x] v0.17: feel pass - course 1.3x bigger (1.27 km lap, sweepers ~45% wider radius), road 14 -> 16 m, top speed 34 -> 28 m/s, calmer drift rotation, camera follows the direction of travel with look-ahead (steady through drifts), higher/further chase cam; drift zones only on the big sweepers
 - [x] v0.16: truly one button (W / Space / touch DRIVE) - no brake or e-brake; grip by default, drift only on near-full-lock held 0.3 s above 15 m/s, straighten to catch it (drift boost, spark colour shows charge); verifiers: gentle / medium / tap grip, held sharp turn drifts, zone pays
 - [x] v0.15: skid marks (shared ring-buffer MultiMesh), visible counter-steer, heavier smoke, DRIFT ZONES x2 with neon gates on the sweepers, 43 animated billboards, rival headlight beams, speed blur on boost/flat-out (HIGH/ULTRA); verifiers for zones, skids, billboards
@@ -65,7 +66,7 @@ Each mechanic gets a step in `tests/autopilot_test.gd` (or a new test there).
 
 
 ## Handoff (for the next session)
-- Branch `claude/clever-tesla-yt2bq3`; the live site serves `dist/web` from it. Version is in `export_presets.cfg` (now 0.17.0 / code 17).
+- Branch `claude/clever-tesla-yt2bq3`; the live site serves `dist/web` from it. Version is in `export_presets.cfg` (now 0.18.0 / code 18).
 - Verify: `GODOT=<godot 4.3 binary> tools/verify.sh > build/verify_out.txt 2>&1; tail -9 build/verify_out.txt` (about 7 min). `tools/verify.sh quick` runs only parse + autopilot (about 2 min). Logs are in `build/verify/`.
 - Autopilot checks live in `tests/autopilot_test.gd` (phases: race, build, drift, brakes, autodrift, garage, ...). Add one per new mechanic.
 - Track: `LOOP_CTRL` + `CORNER_RADII` in `scripts/world.gd`; per-corner data is in `world.corners`. Check a new layout's fit/clearance offline before editing.

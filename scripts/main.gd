@@ -121,7 +121,7 @@ func _ready() -> void:
 		r.obstacles = [car, player] + rivals
 
 	cam = CamScript.new()
-	cam.far = 900.0
+	cam.far = 1100.0
 	cam.dist = 8.0
 	cam.height = 3.4
 	add_child(cam)
@@ -201,8 +201,8 @@ void sky() {
 	env.ambient_light_color = Color(0.45, 0.4, 0.7)
 	env.ambient_light_energy = 0.42
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = 1.0
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = 1.05
 	env.glow_enabled = true
 	env.glow_intensity = 1.0
 	env.glow_strength = 1.1
@@ -1288,7 +1288,7 @@ func _process(dt: float) -> void:
 	if driving:
 		touch_ui.set_mode("car")
 		touch_ui.set_action("HOP OUT" if speed < 6.0 and not busy and race_state == "free" else "")
-		help_label.text = "Hold W / SPACE to drive    A / D steer - turn hard to drift, straighten to catch it    E hop out"
+		help_label.text = "W drive   A/D steer (hold hard = drift)   SPACE e-brake   E hop out"
 	else:
 		touch_ui.set_mode("foot")
 		touch_ui.set_action("")

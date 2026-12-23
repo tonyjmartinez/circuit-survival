@@ -17,8 +17,8 @@ const MAX_SPEED := 28.0  # ~100 km/h: quick but readable on city streets
 const REVERSE_MAX := 10.0
 const ACCEL := 17.0
 const BRAKE := 34.0
-const AUTO_DRIFT_STEER := 0.85  # near full lock...
-const AUTO_DRIFT_HOLD := 0.3     # ...held this long...
+const AUTO_DRIFT_STEER := 0.9  # near full lock...
+const AUTO_DRIFT_HOLD := 0.4     # ...held this long...
 const AUTO_DRIFT_SPEED := 15.0   # ...above this speed kicks a drift
 const COAST := 2.5
 const WHEELBASE := 2.6
@@ -27,7 +27,7 @@ const GRIP := 32.0
 const DRIFT_GRIP := 12.0
 const GRAVITY := 24.0
 const AIR_GRAVITY := 17.0  # floatier jumps
-const STEER_RATE := 4.5
+const STEER_RATE := 3.3
 const STEER_RETURN := 7.0
 const OFFROAD_FACTOR := 0.7
 const BOUNCE_V := 13.0
@@ -615,7 +615,9 @@ func _inputs() -> Array:
 		# One-button driving: hold to drive; steer while holding at speed and the
 		# car slides into a drift that keeps going as long as you hold.
 		var steer_in := Game.get_move().x
+		steer_in = signf(steer_in) * pow(absf(steer_in), 1.4)  # soft centre: small inputs stay small
 		var btn := Game.is_drive()
+		var hand := Game.is_ebrake()  # for the few marked tough corners
 		var f0 := forward_speed
 		var pdt := get_physics_process_delta_time()
 		# One button. Grip by default; only a committed, sharp turn at speed
@@ -624,18 +626,18 @@ func _inputs() -> Array:
 			_commit_t += pdt
 		else:
 			_commit_t = maxf(0.0, _commit_t - pdt * 2.0)
-		if not drifting and _commit_t > AUTO_DRIFT_HOLD:
+		if not drifting and (_commit_t > AUTO_DRIFT_HOLD or (hand and f0 > 8.0 and absf(steer_in) > 0.2)):
 			drifting = true
 		if drifting:
-			if not btn or f0 < 7.0:
+			if not (btn or hand) or f0 < 7.0:
 				drifting = false
-			elif absf(steer_in) < 0.35:
+			elif absf(steer_in) < 0.35 and not hand:
 				_neutral_t += pdt
 				if _neutral_t > 0.25:
 					drifting = false  # straighten the wheel to catch the slide
 			else:
 				_neutral_t = 0.0
-		return [steer_in, btn, false, drifting, false]
+		return [steer_in, btn and not hand, false, drifting, hand]
 	return _ai_inputs()
 
 
@@ -765,21 +767,10 @@ func _physics_process(dt: float) -> void:
 		var v2 := maxf(f * f, 1.0)
 		var grip_delta := minf(MAX_STEER, atan(GRIP * grip_mult * 1.05 * WHEELBASE / v2))
 		# Drifting lets you turn about twice as tight as grip allows, not wildly more.
-		var max_delta := lerpf(grip_delta, minf(MAX_STEER * 0.9, grip_delta * 1.65), _db)  # calm, steady drift rotation
+		var max_delta := lerpf(grip_delta, minf(MAX_STEER * 0.85, grip_delta * 1.45), _db)  # calm, steady drift rotation
 		var yaw_target := f * tan(_steer * max_delta) / WHEELBASE
-		_yaw_rate = lerpf(_yaw_rate, yaw_target, 1.0 - exp(-11.0 * dt))  # smooth rotation in/out
+		_yaw_rate = lerpf(_yaw_rate, yaw_target, 1.0 - exp(-7.0 * dt))  # smooth, unhurried rotation in/out
 		rotate_y(-_yaw_rate * dt)
-		if is_player:
-			# Mario-Kart style mini-turbo: hold the e-brake through a turn to charge
-			# (blue -> orange -> pink sparks), let go to fire it.
-			if hand and absf(f) > 8.0 and absf(_steer) > 0.2:
-				mt_charge += dt
-			elif not hand and mt_charge > 0.0:
-				var lvl := mt_level()
-				if lvl > 0:
-					boost_time = maxf(boost_time, [0.0, 0.7, 1.2, 1.8][lvl] * nitro)
-					mini_turbo.emit(lvl)
-				mt_charge = 0.0
 		if is_player:
 			if ebrake:
 				if absf(f) > 10.0 and absf(l) > 2.0:

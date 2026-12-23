@@ -26,12 +26,16 @@ const LOOP_CTRL := [
 	Vector2(-166.5, -119.4),
 	Vector2(-205.5, -35.4),
 ]
-const CORNER_RADII := [29.0, 43.5, 26.1, 23.2, 20.3, 13.0, 37.7, 17.4, 23.2, 31.9, 20.3, 29.0, 20.3, 17.4]
+const CORNER_RADII := [43.5, 65.2, 39.2, 34.1, 34.0, 13.0, 56.6, 34.0, 34.8, 42.9, 20.3, 28.9, 34.0, 17.4]
+## The few tough corners per lap (tight radius): marked E-BRAKE.
+const TOUGH_CORNERS := [5, 10, 13]
 const SHARP_DEG := 75.0
 ## Per-corner geometry, filled in _ready: {c, din, dout, r, t, deg, inward, apex}
 var corners: Array = []
 var wet_reflect: MeshInstance3D
 var light_shafts: MultiMeshInstance3D
+var tower_mat: ShaderMaterial
+var barriers := 0
 var billboards: Array[Transform3D] = []
 var _bb_rng := RandomNumberGenerator.new()
 ## Drift zones: [start_idx, end_idx] track ranges over the fast sweepers.
@@ -68,6 +72,8 @@ func _ready() -> void:
 	_build_corner_signs()
 	_build_apex_pads()
 	_build_drift_zones()
+	_build_barriers()
+	_build_skyline()
 	_build_trees()
 	_build_walls()
 
@@ -90,7 +96,7 @@ func _compute_corners() -> void:
 		var o := c - din * t + nl * r                  # arc centre
 		var apex := o + (c - o).normalized() * r       # arc midpoint on the centre line
 		corners.append({"c": c, "din": din, "dout": dout, "r": r, "t": t, "deg": rad_to_deg(th),
-			"inward": (o - c).normalized(), "apex": apex, "o": o, "sign": turn_sign})
+			"inward": (o - c).normalized(), "apex": apex, "o": o, "sign": turn_sign, "tough": i in TOUGH_CORNERS})
 
 
 func _sample_streets(step: float) -> PackedVector2Array:
@@ -158,14 +164,124 @@ void fragment() {
 	_multimesh(q, billboards, m, false)
 
 
+func _build_barriers() -> void:
+	# Street-circuit concrete barriers with red/white kerb paint on the outside
+	# of every corner (visual; one draw call).
+	var xf: Array[Transform3D] = []
+	var half := ROAD_WIDTH * 0.5
+	for k in corners:
+		if k.deg < 30.0:
+			continue
+		var kc: Vector2 = k.c
+		var kdin: Vector2 = k.din
+		var kdout: Vector2 = k.dout
+		var kt: float = k.t
+		var o: Vector2 = k.o
+		var a0: float = (kc - kdin * kt - o).angle()
+		var a1: float = (kc + kdout * kt - o).angle()
+		var dd: float = wrapf(a1 - a0, -PI, PI)
+		var rr: float = k.r + half + 1.4
+		var segs := maxi(2, int(absf(dd) * rr / 3.0))
+		var pts: Array[Vector2] = []
+		# lead-in straight, arc, lead-out straight (all on the outside)
+		pts.append(k.c - k.din * (k.t + 10.0) - Vector2(-k.din.y, k.din.x) * k.sign * (half + 1.4))
+		for j in range(segs + 1):
+			pts.append(o + Vector2.from_angle(a0 + dd * j / segs) * rr)
+		pts.append(k.c + k.dout * (k.t + 10.0) - Vector2(-k.dout.y, k.dout.x) * k.sign * (half + 1.4))
+		for j in range(pts.size() - 1):
+			var p0: Vector2 = pts[j]
+			var p1: Vector2 = pts[j + 1]
+			var seg := p1 - p0
+			var ln := seg.length()
+			if ln < 0.3:
+				continue
+			var z := Vector3(seg.x, 0, seg.y) / ln
+			var x := Vector3.UP.cross(z)
+			var mid := (p0 + p1) * 0.5
+			xf.append(Transform3D(Basis(x * 0.55, Vector3.UP * 0.85, z * (ln + 0.05)), Vector3(mid.x, 0.42, mid.y)))
+	barriers = xf.size()
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+varying flat float idx;
+varying vec3 lp;
+void vertex() { idx = float(INSTANCE_ID); lp = VERTEX; }
+void fragment() {
+	float stripe = mod(idx, 2.0);
+	vec3 paint = mix(vec3(0.85, 0.06, 0.08), vec3(0.92, 0.92, 0.95), stripe);
+	float band = step(0.05, lp.y);  // painted upper part, raw concrete foot
+	vec3 conc = vec3(0.32, 0.32, 0.36);
+	ALBEDO = mix(conc, paint, band);
+	ROUGHNESS = 0.55;
+	EMISSION = paint * band * 0.06 + vec3(1.0, 0.2, 0.6) * step(0.47, lp.y) * 0.8;  // neon top strip
+}
+"""
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	_multimesh(BoxMesh.new(), xf, m, false)
+
+
+func _build_skyline() -> void:
+	# Far skyline: a huge inward-facing ring of tower silhouettes with lit
+	# windows and haze, so the city seems to go on forever (one draw call).
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 700.0
+	cyl.bottom_radius = 700.0
+	cyl.height = 260.0
+	cyl.radial_segments = 48
+	cyl.rings = 1
+	cyl.cap_top = false
+	cyl.cap_bottom = false
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode unshaded, cull_front, fog_disabled, shadows_disabled;
+float h(float x) { return fract(sin(x * 127.1) * 43758.5453); }
+float h2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+void fragment() {
+	float u = UV.x * 360.0;
+	float v = 1.0 - UV.y;            // 0 bottom .. 1 top
+	float y = v * 260.0 - 20.0;      // metres above ground (ring sits slightly low)
+	vec3 sky = mix(vec3(0.16, 0.03, 0.2), vec3(0.01, 0.0, 0.04), smoothstep(0.0, 120.0, y));
+	vec3 c = sky;
+	// Two layers of buildings: far (hazier) and near.
+	for (int layer = 0; layer < 2; layer++) {
+		float sc = layer == 0 ? 1.0 : 1.9;
+		float col = floor(u * sc);
+		float bh = (layer == 0 ? 25.0 : 15.0) + pow(h(col + float(layer) * 31.0), 2.0) * (layer == 0 ? 95.0 : 60.0);
+		if (y < bh) {
+			vec2 w = vec2(fract(u * sc * 6.0), fract(y / 2.6));
+			float win = step(0.3, w.x) * step(w.x, 0.75) * step(0.3, w.y) * step(w.y, 0.75);
+			float lit = step(0.62, h2(vec2(floor(u * sc * 6.0), floor(y / 2.6)) + float(layer) * 7.0));
+			vec3 wc = mix(vec3(1.0, 0.7, 0.45), vec3(0.5, 0.75, 1.0), step(0.5, h(col * 3.1)));
+			vec3 bcol = layer == 0 ? vec3(0.05, 0.02, 0.09) : vec3(0.025, 0.01, 0.05);
+			c = bcol + wc * win * lit * (layer == 0 ? 0.35 : 0.6);
+			c += vec3(1.0, 0.2, 0.7) * step(bh - 0.8, y) * 0.6 * step(0.7, h(col * 7.7));  // roof neon
+		}
+	}
+	// Haze toward the ground, matching the fog colour.
+	c = mix(c, vec3(0.13, 0.04, 0.2), (1.0 - smoothstep(-10.0, 60.0, y)) * 0.55);
+	ALBEDO = c;
+}
+"""
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	var mi := MeshInstance3D.new()
+	mi.mesh = cyl
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.position = Vector3(-30, 110, -190)
+	add_child(mi)
+
+
 func _build_drift_zones() -> void:
-	# The big sweepers (radius >= 28 m) are DRIFT ZONES: drift points x2.
+	# The big sweepers (radius >= 40 m) are DRIFT ZONES: drift points x2.
 	# Neon gates mark the entry and exit.
 	var gate_mat := Game.glow(Color(1.0, 0.25, 0.85), 3.0)
 	var posts: Array[Transform3D] = []
 	var bars: Array[Transform3D] = []
 	for k in corners:
-		if k.r < 28.0 or k.deg < 40.0:
+		if k.r < 40.0 or k.deg < 40.0:
 			continue  # only the big sweepers
 		var a: Vector2 = k.c - k.din * (k.t + 8.0)
 		var b: Vector2 = k.c + k.dout * (k.t + 8.0)
@@ -178,10 +294,10 @@ func _build_drift_zones() -> void:
 			var perp := Vector2(-dir.y, dir.x)
 			for sd in [-1.0, 1.0]:
 				var pp: Vector2 = at + perp * sd * (ROAD_WIDTH * 0.5 + 0.6)
-				posts.append(Transform3D(Basis.from_scale(Vector3(0.3, 4.6, 0.3)), Vector3(pp.x, 2.3, pp.y)))
+				posts.append(Transform3D(Basis.from_scale(Vector3(0.35, 7.5, 0.35)), Vector3(pp.x, 3.75, pp.y)))
 			var yaw := atan2(-dir.x, -dir.y)
-			bars.append(Transform3D(Basis(Vector3.UP, yaw) * Basis.from_scale(Vector3(ROAD_WIDTH + 1.5, 0.35, 0.3)), Vector3(at.x, 4.6, at.y)))
-		var lbl := Game.label3d(self, "DRIFT ZONE  x2", Vector3(a.x, 5.6, a.y), Color(1.0, 0.5, 0.95), 64)
+			bars.append(Transform3D(Basis(Vector3.UP, yaw) * Basis.from_scale(Vector3(ROAD_WIDTH + 1.5, 0.35, 0.3)), Vector3(at.x, 7.5, at.y)))
+		var lbl := Game.label3d(self, "DRIFT ZONE  x2", Vector3(a.x, 8.5, a.y), Color(1.0, 0.5, 0.95), 64)
 		lbl.rotation.y = atan2(-k.din.x, -k.din.y) + PI
 	posts.append_array(bars)
 	_multimesh(BoxMesh.new(), posts, gate_mat, false)
@@ -580,6 +696,7 @@ func _tower_material() -> ShaderMaterial:
 	var sh := Shader.new()
 	sh.code = """
 shader_type spatial;
+uniform bool interior_on = true;
 varying flat vec4 tint;
 varying vec3 wpos;
 varying vec3 wnorm;
@@ -637,7 +754,32 @@ void fragment() {
 	float grav = h(floor(wpos.xz * 6.0));
 	alb = mix(alb, vec3(0.05, 0.05, 0.06) * (0.7 + 0.6 * grav), roof);
 	ALBEDO = alb;
-	vec3 e = pow(wc, vec3(2.2)) * win * lit * step(4.0, y) * 1.3 * interior * (1.0 - frame);
+	// Interior mapping: each lit window shows a real 3D room (back wall, side
+	// walls, floor, ceiling) with parallax as you drive past.
+	float room = interior;
+	if (interior_on && win * lit > 0.5) {
+		vec3 U = abs(wnorm.x) > 0.5 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+		vec3 rd = normalize(wpos - CAMERA_POSITION_WORLD);
+		vec3 d = vec3(dot(rd, U) / 2.4, rd.y / 3.2, max(-dot(rd, wnorm), 0.05) / 3.0);
+		vec2 p = l;
+		float tx = ((d.x > 0.0 ? 1.0 : 0.0) - p.x) / d.x;
+		float ty = ((d.y > 0.0 ? 1.0 : 0.0) - p.y) / d.y;
+		float tz = 1.0 / d.z;
+		float t = min(min(tx, ty), tz);
+		vec3 hit = vec3(p + d.xy * t, d.z * t);
+		float shade = 1.0;
+		if (t == tz) {
+			shade = 0.85 + 0.15 * step(0.5, fract(hit.x * 2.0 + seed * 3.0));  // back wall + a picture
+			shade *= 1.0 - 0.6 * step(0.35, hit.y) * step(hit.y, 0.6) * step(0.3, hit.x) * step(hit.x, 0.55) * step(0.6, seed);
+		} else if (t == ty) {
+			shade = d.y > 0.0 ? 1.25 : 0.45;  // ceiling (lamp) / floor
+		} else {
+			shade = 0.65;  // side walls
+		}
+		shade *= mix(1.0, 0.55, hit.z);  // deeper = dimmer
+		room = shade * (1.0 - curtain * 0.5);
+	}
+	vec3 e = pow(wc, vec3(2.2)) * win * lit * step(4.0, y) * 1.3 * room * (1.0 - frame);
 	e += pow(shopc, vec3(2.2)) * glass * 0.45 * step(0.3, h(vec2(floor(f.x / 5.0), tint.a))) + pow(shopc, vec3(2.2)) * awning * 1.6;
 	// unlit glass catches a faint pink sky reflection
 	e += vec3(0.05, 0.01, 0.05) * win * (1.0 - lit) * step(4.0, y) * (1.0 - frame);
@@ -751,8 +893,11 @@ func _build_city() -> void:
 		mm.set_instance_custom_data(i, towers[i][1])
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = mm
-	mmi.material_override = _tower_material()
-	mmi.material_override.next_pass = Game.outline_material(1.6)
+	tower_mat = _tower_material()
+	mmi.material_override = tower_mat
+	tower_mat.next_pass = Game.outline_material(1.6)
+	tower_mat.set_shader_parameter("interior_on", Quality.level >= 2)
+	Quality.changed.connect(func(_l: int, _n: String) -> void: tower_mat.set_shader_parameter("interior_on", Quality.level >= 2))
 	add_child(mmi)
 	for k in signs.keys():
 		_multimesh(BoxMesh.new(), signs[k], Game.glow(NEON[k], 3.5), false)
@@ -874,13 +1019,13 @@ func _build_corner_signs() -> void:
 	var dark := Game.mat(Color(0.1, 0.08, 0.16))
 	var pole := Game.mat(Color(0.3, 0.3, 0.38))
 	for k in corners:
-		if k.deg <= SHARP_DEG:
-			continue  # sweepers flow; only sharp corners get warning boards
+		if not k.tough:
+			continue  # sweepers flow; only the tough corners get E-BRAKE boards
 		var din: Vector2 = k.din
 		var dout: Vector2 = k.dout
 		var at: Vector2 = k.apex - k.inward * 15.0
 		var right_turn := Vector2(-din.y, din.x).dot(dout) > 0.0  # viewer's right = (-fz, fx)
-		var col: Color = Color(1.0, 0.3, 0.65) if right_turn else Color(0.3, 0.95, 1.0)
+		var col: Color = Color(1.0, 0.55, 0.15)
 		var holder := Node3D.new()
 		holder.position = Vector3(at.x, 0, at.y)
 		holder.rotation.y = atan2(-din.x, -din.y)  # local +z faces the incoming car
@@ -892,8 +1037,8 @@ func _build_corner_signs() -> void:
 		for x in [-2.6, 2.6]:
 			Game.box(holder, Vector3(0.2, 1.6, 0.2), Vector3(x, 0.8, 0), pole)
 		var t := Label3D.new()
-		t.text = ">>>" if right_turn else "<<<"
-		t.font_size = 150
+		t.text = ("E-BRAKE  >>>" if right_turn else "<<<  E-BRAKE")
+		t.font_size = 110
 		t.pixel_size = 0.012
 		t.outline_size = 0
 		t.modulate = Color(col.r * 2.2, col.g * 2.2, col.b * 2.2)

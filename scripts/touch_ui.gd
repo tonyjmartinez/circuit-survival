@@ -42,8 +42,9 @@ func _buttons() -> Dictionary:
 	var s := size
 	var b := {}
 	if mode == "car":
-		# The one button: hold to drive; steer hard while holding to drift.
+		# Hold DRIVE; steer hard to drift. Small E-BRAKE for the tough corners.
 		b["gas"] = [Vector2(s.x - 150, s.y - 140), 105.0, "DRIVE", Game.PINK]
+		b["ebrake"] = [Vector2(s.x - 330, s.y - 90), 55.0, "E-BRAKE", Color(1.0, 0.6, 0.2)]
 		if action_label != "":
 			b["action"] = [Vector2(s.x - 110, s.y - 320), 52.0, action_label, Color(0.85, 0.85, 0.85)]
 	return b

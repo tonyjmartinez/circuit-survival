@@ -53,7 +53,7 @@ func _setup_inputs() -> void:
 	_add_action("steer_right", [KEY_D, KEY_RIGHT])
 	_add_action("accel", [KEY_W, KEY_UP])
 	_add_action("brake", [KEY_S, KEY_DOWN])
-	_add_action("ebrake", [KEY_SPACE, KEY_SHIFT])
+	_add_action("ebrake", [KEY_SPACE, KEY_SHIFT])  # e-brake for the tough corners
 	_add_action("interact", [KEY_E, KEY_ENTER, KEY_F])
 	_add_action("reset_progress", [KEY_F9])
 	_add_action("reset_car", [KEY_R])
@@ -86,10 +86,10 @@ func is_brake() -> bool:
 	return Input.is_action_pressed("brake") or touch_brake or touch_move.y < -0.55
 
 
-## The one button: W / Up / Space / touch DRIVE. Steer hard while holding it
-## to drift; there are no brakes.
+## Drive: W / Up / touch DRIVE (steer hard while holding to drift).
+## E-brake: Space / Shift / touch E-BRAKE, for the few marked tough corners.
 func is_drive() -> bool:
-	return Input.is_action_pressed("accel") or Input.is_action_pressed("ebrake") or touch_gas
+	return Input.is_action_pressed("accel") or touch_gas
 
 
 func is_ebrake() -> bool:
