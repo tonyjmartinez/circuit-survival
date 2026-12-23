@@ -6,29 +6,23 @@ extends Node3D
 ## Exposes `loop` (closed, dense polyline of the circuit, ~2 m spacing, in
 ## race direction) and helpers for distances/tangents along it.
 
-const ROAD_WIDTH := 16.0
-## Drift circuit through the city: corner points (travel order) and the arc
-## radius at each. Flowing S-bends that alternate left/right, a few sharp
-## corners and a hairpin, with a long start straight.
+const ROAD_WIDTH := 20.0  # wide futuristic boulevards
+## Fast boulevard circuit: nine corners, long straights and big drift
+## sweepers (radius 45-90 m), two tighter right-handers for the e-brake.
 const LOOP_CTRL := [
-	Vector2(100.0, -35.4),
-	Vector2(139.0, -119.4),
-	Vector2(97.4, -184.4),
-	Vector2(162.4, -236.4),
-	Vector2(128.6, -291.0),
-	Vector2(162.4, -350.8),
-	Vector2(35.0, -330.0),
-	Vector2(-30.0, -366.4),
-	Vector2(-101.5, -330.0),
-	Vector2(-66.4, -255.9),
-	Vector2(-136.6, -213.0),
-	Vector2(-92.4, -145.4),
-	Vector2(-166.5, -119.4),
-	Vector2(-205.5, -35.4),
+	Vector2(190, -35.4),
+	Vector2(240, -210),
+	Vector2(150, -340),
+	Vector2(40, -300),
+	Vector2(-60, -430),
+	Vector2(-210, -390),
+	Vector2(-170, -230),
+	Vector2(-270, -140),
+	Vector2(-260, -35.4),
 ]
-const CORNER_RADII := [43.5, 65.2, 39.2, 34.1, 34.0, 13.0, 56.6, 34.0, 34.8, 42.9, 20.3, 28.9, 34.0, 17.4]
-## The few tough corners per lap (tight radius): marked E-BRAKE.
-const TOUGH_CORNERS := [5, 10, 13]
+const CORNER_RADII := [70.0, 90.0, 55.0, 40.0, 60.0, 70.0, 35.0, 55.0, 45.0]
+## The two tighter right-handers: marked E-BRAKE.
+const TOUGH_CORNERS := [3, 6]
 const SHARP_DEG := 75.0
 ## Per-corner geometry, filled in _ready: {c, din, dout, r, t, deg, inward, apex}
 var corners: Array = []
@@ -36,6 +30,7 @@ var wet_reflect: MeshInstance3D
 var light_shafts: MultiMeshInstance3D
 var tower_mat: ShaderMaterial
 var barriers := 0
+var gantries := 0
 var billboards: Array[Transform3D] = []
 var _bb_rng := RandomNumberGenerator.new()
 ## Drift zones: [start_idx, end_idx] track ranges over the fast sweepers.
@@ -73,6 +68,7 @@ func _ready() -> void:
 	_build_apex_pads()
 	_build_drift_zones()
 	_build_barriers()
+	_build_gantries()
 	_build_skyline()
 	_build_trees()
 	_build_walls()
@@ -162,6 +158,33 @@ void fragment() {
 	var q := QuadMesh.new()
 	q.size = Vector2(1, 1)
 	_multimesh(q, billboards, m, false)
+
+
+func _build_gantries() -> void:
+	# Futuristic boulevard: glowing light gantries span the straights every
+	# ~70 m, so speed reads as gates flashing overhead (one draw call).
+	var xf: Array[Transform3D] = []
+	var n := _loop2.size()
+	var half := ROAD_WIDTH * 0.5
+	for i in range(0, n, 35):
+		var p: Vector2 = _loop2[i]
+		var near := p.distance_to(START_LINE_2D) < 30.0
+		for k in corners:
+			if p.distance_to(k.c) < k.t + 25.0:
+				near = true
+		if near:
+			continue
+		var t := (_loop2[(i + 1) % n] - _loop2[(i - 1 + n) % n]).normalized()
+		var perp := Vector2(-t.y, t.x)
+		var yaw := atan2(-t.x, -t.y)
+		var b := Basis(Vector3.UP, yaw)
+		for sd in [-1.0, 1.0]:
+			var q: Vector2 = p + perp * sd * (half + 1.2)
+			xf.append(Transform3D(b * Basis.from_scale(Vector3(0.5, 9.0, 0.5)), Vector3(q.x, 4.5, q.y)))
+		xf.append(Transform3D(b * Basis.from_scale(Vector3(ROAD_WIDTH + 3.4, 0.4, 0.6)), Vector3(p.x, 9.0, p.y)))
+		xf.append(Transform3D(b * Basis.from_scale(Vector3(ROAD_WIDTH + 2.0, 0.12, 0.2)), Vector3(p.x, 8.6, p.y)))
+	gantries = xf.size() / 4
+	_multimesh(BoxMesh.new(), xf, Game.glow(Color(0.35, 0.9, 1.0), 2.6), false)
 
 
 func _build_barriers() -> void:
@@ -275,13 +298,13 @@ void fragment() {
 
 
 func _build_drift_zones() -> void:
-	# The big sweepers (radius >= 40 m) are DRIFT ZONES: drift points x2.
+	# The big sweepers (radius >= 65 m) are DRIFT ZONES: drift points x2.
 	# Neon gates mark the entry and exit.
 	var gate_mat := Game.glow(Color(1.0, 0.25, 0.85), 3.0)
 	var posts: Array[Transform3D] = []
 	var bars: Array[Transform3D] = []
 	for k in corners:
-		if k.r < 40.0 or k.deg < 40.0:
+		if k.r < 65.0 or k.deg < 40.0:
 			continue  # only the big sweepers
 		var a: Vector2 = k.c - k.din * (k.t + 8.0)
 		var b: Vector2 = k.c + k.dout * (k.t + 8.0)
@@ -650,7 +673,7 @@ func _build_start() -> void:
 		s.add_child(t)
 	# Grandstand across the road from the start, outside the loop
 	var stand := Node3D.new()
-	stand.position = Vector3(-35, 0, -54)
+	stand.position = Vector3(-35, 0, -59)
 	add_child(stand)
 	var seat_cols := [Game.PINK, Game.BLUE, Game.YELLOW, Game.MINT]
 	for row in range(4):
@@ -1114,7 +1137,7 @@ func _build_trees() -> void:
 			var c: Vector2 = _loop2[i] + perp * side * (ROAD_WIDTH * 0.5 + 1.2 + 2.3)
 			if road_distance(Vector3(c.x, 0, c.y)) < ROAD_WIDTH * 0.5 + 3.0:
 				continue
-			if c.distance_to(START_LINE_2D) < 40.0 or c.distance_to(Vector2(-35, -54)) < 20.0:
+			if c.distance_to(START_LINE_2D) < 40.0 or c.distance_to(Vector2(-35, -59)) < 20.0:
 				continue
 			var near_corner := false
 			for k in corners:

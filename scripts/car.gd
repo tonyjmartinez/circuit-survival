@@ -13,12 +13,12 @@ signal turbo  # player launched off a ramp: free boost
 signal drift_boost(charge: float)  # released a drift held >= 0.5 s
 signal mini_turbo(level: int)       # released a charged e-brake
 
-const MAX_SPEED := 28.0  # ~100 km/h: quick but readable on city streets
+const MAX_SPEED := 40.0  # ~145 km/h down wide boulevards
 const REVERSE_MAX := 10.0
 const ACCEL := 17.0
 const BRAKE := 34.0
-const AUTO_DRIFT_STEER := 0.9  # near full lock...
-const AUTO_DRIFT_HOLD := 0.4     # ...held this long...
+const DRIFT_LAT_DEMAND := 24.0  # m/s^2 of asked-for cornering (tyres give ~33)...
+const AUTO_DRIFT_HOLD := 0.25    # ...held this long...
 const AUTO_DRIFT_SPEED := 15.0   # ...above this speed kicks a drift
 const COAST := 2.5
 const WHEELBASE := 2.6
@@ -625,7 +625,12 @@ func _inputs() -> Array:
 		var pdt := get_physics_process_delta_time()
 		# One button. Grip by default; only a committed, sharp turn at speed
 		# (near full lock, held for a moment) breaks into a slide.
-		if btn and f0 > AUTO_DRIFT_SPEED and absf(steer_in) > AUTO_DRIFT_STEER:
+		# Realistic trigger: ask for more cornering force than the tyres have
+		# (speed x steering), briefly, and the rear lets go. Consistent at any
+		# speed above the floor; slow or gentle turns never slide.
+		var gd := minf(MAX_STEER, atan(GRIP * grip_mult * 1.05 * WHEELBASE / maxf(f0 * f0, 1.0)))
+		var lat_demand := f0 * f0 * tan(absf(steer_in) * gd) / WHEELBASE
+		if btn and f0 > AUTO_DRIFT_SPEED and lat_demand > DRIFT_LAT_DEMAND:
 			_commit_t += pdt
 		else:
 			_commit_t = maxf(0.0, _commit_t - pdt * 2.0)
@@ -677,7 +682,7 @@ func _ai_inputs() -> Array:
 	var t0: Vector3 = world.tangent_at(ai_idx + 4)
 	var t1: Vector3 = world.tangent_at(ai_idx + 26)
 	var turn := t0.angle_to(t1)
-	var target_speed := lerpf(MAX_SPEED * 0.95, 15.0, clampf(turn / 1.1, 0.0, 1.0)) * ai_skill
+	var target_speed := lerpf(MAX_SPEED * 0.95, 20.0, clampf(turn / 1.1, 0.0, 1.0)) * ai_skill
 	if shift != 0.0:
 		target_speed = minf(target_speed, 18.0)
 	if blocked:

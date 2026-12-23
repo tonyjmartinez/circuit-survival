@@ -158,6 +158,7 @@ func _physics_process(_dt: float) -> void:
 				check("racing line drifts score points", main.drift_total > 0, "%d pts" % main.drift_total)
 				check("drifting builds FLOW (faster car)", main.flow_peak > 0.15, "peak flow %.2f" % main.flow_peak)
 				check("drifting lays skid marks", main.car.skids_laid > 20, "%d segments" % main.car.skids_laid)
+				check("light gantries span the straights", main.world.gantries >= 6, "%d" % main.world.gantries)
 				check("animated billboards on the towers", main.world.billboards.size() >= 8, "%d" % main.world.billboards.size())
 				goto("avoid")
 		"avoid":
@@ -267,26 +268,29 @@ func _physics_process(_dt: float) -> void:
 			# taps must grip; only a held sharp turn at speed drifts.
 			var s2: int = w.start_idx + 40
 			var t3: Vector3 = w.tangent_at(s2)
-			var seg := [[0.3, "gentle"], [0.6, "medium"], [1.0, "tap"], [1.0, "sharp"], [0.4, "ebrake"]]
-			var k: int = mini(phase_frames / 40, 4)
+			var seg := [[0.3, "gentle", 24.0], [0.6, "medium", 24.0], [1.0, "tap", 24.0], [1.0, "sharp", 24.0], [0.4, "ebrake", 24.0],
+				[0.3, "gentle at top speed", 38.0], [0.85, "hard turn at 20 m/s", 20.0], [0.85, "hard turn at 28 m/s", 28.0], [0.85, "hard turn at 36 m/s", 36.0]]
+			var nseg := seg.size()
+			var k: int = mini(phase_frames / 40, nseg - 1)
 			var lf: int = phase_frames % 40
-			if phase_frames >= 200 and phase_frames < 290:
+			var rev0 := nseg * 40
+			if phase_frames >= rev0 and phase_frames < rev0 + 90:
 				# Reverse: stick pulled down (no drive button) backs the car up.
-				if phase_frames == 200:
+				if phase_frames == rev0:
 					idle()
 					main.car.velocity = Vector3.ZERO
 				Game.touch_move = Vector2(0, -1.0)
-				if phase_frames == 289:
+				if phase_frames == rev0 + 89:
 					check("pulling the stick down reverses", main.car.forward_speed < -2.0,
 						"%.1f m/s" % main.car.forward_speed)
-			elif phase_frames >= 290:
+			elif phase_frames >= rev0 + 90:
 				idle()
 				place_car(Vector3(0, 0.05, -3), 0.0)  # back to the open yard
 				goto("garage")
 			elif lf == 1:
 				idle()
 				place_car(w.point_at(s2) + Vector3(0, 0.05, 0), atan2(-t3.x, -t3.z))
-				main.car.velocity = t3 * 24.0
+				main.car.velocity = t3 * float(seg[k][2])
 				main.car.drifting = false
 				main.car.boost_time = 0.0
 				_gentle_drift = false
@@ -301,6 +305,8 @@ func _physics_process(_dt: float) -> void:
 				var name: String = seg[k][1]
 				if name == "sharp":
 					check("held sharp turn at speed drifts", _gentle_drift, "drifted: %s" % _gentle_drift)
+				elif name.begins_with("hard turn"):
+					check("drift triggers consistently: %s" % name, _gentle_drift, "drifted: %s" % _gentle_drift)
 				elif name == "ebrake":
 					check("e-brake kicks a drift on a moderate turn", _gentle_drift and main.car.forward_speed > 8.0,
 						"drifted: %s, %.1f m/s" % [_gentle_drift, main.car.forward_speed])
@@ -354,12 +360,12 @@ func _physics_process(_dt: float) -> void:
 						rights += 1
 					else:
 						lefts += 1
-				check("course mixes left and right turns", mini(lefts, rights) >= 5 and main.world.corners.size() >= 12,
+				check("fast course: few corners, both directions", mini(lefts, rights) >= 2 and main.world.corners.size() <= 10,
 					"%d left, %d right" % [lefts, rights])
 				check("E-BRAKE boards mark the tough corners", main.world.corner_signs == main.world.TOUGH_CORNERS.size(), "%d signs" % main.world.corner_signs)
 				check("lap split shown during the race", main.lap_splits.size() >= 1, str(main.lap_splits))
 				var wb: float = main.car._all_wheels[0].global_position.y - main.car.WHEEL_R
-				check("apex pads on the corners", main.world.apexes.size() >= 10, "%d pads, %d hit" % [main.world.apexes.size(), main.apex_hits])
+				check("apex pads on the corners", main.world.apexes.size() >= 8, "%d pads, %d hit" % [main.world.apexes.size(), main.apex_hits])
 				check("tyres sit on the road (no floating)", main.car.is_on_floor() and absf(wb) < 0.06, "wheel bottom %.3f" % wb)
 				check("trees planted (park + street)", main.world.trees > 70, "%d trees" % main.world.trees)
 				main.menu.open_pause()
