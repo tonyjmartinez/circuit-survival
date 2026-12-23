@@ -270,7 +270,16 @@ func _physics_process(_dt: float) -> void:
 			var seg := [[0.3, "gentle"], [0.6, "medium"], [1.0, "tap"], [1.0, "sharp"], [0.4, "ebrake"]]
 			var k: int = mini(phase_frames / 40, 4)
 			var lf: int = phase_frames % 40
-			if phase_frames >= 200:
+			if phase_frames >= 200 and phase_frames < 290:
+				# Reverse: stick pulled down (no drive button) backs the car up.
+				if phase_frames == 200:
+					idle()
+					main.car.velocity = Vector3.ZERO
+				Game.touch_move = Vector2(0, -1.0)
+				if phase_frames == 289:
+					check("pulling the stick down reverses", main.car.forward_speed < -2.0,
+						"%.1f m/s" % main.car.forward_speed)
+			elif phase_frames >= 290:
 				idle()
 				place_car(Vector3(0, 0.05, -3), 0.0)  # back to the open yard
 				goto("garage")

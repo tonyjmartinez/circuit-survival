@@ -1332,7 +1332,7 @@ func _process(dt: float) -> void:
 	if driving:
 		touch_ui.set_mode("car")
 		touch_ui.set_action("HOP OUT" if speed < 6.0 and not busy and race_state == "free" else "")
-		help_label.text = "W drive   A/D steer (hold hard = drift)   SPACE e-brake   E hop out"
+		help_label.text = "W drive   S back up   A/D steer (hold hard = drift)   SPACE e-brake   E hop out"
 	else:
 		touch_ui.set_mode("foot")
 		touch_ui.set_action("")

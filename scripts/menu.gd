@@ -163,9 +163,9 @@ func _set_hud(on: bool) -> void:
 func _toggle_help() -> void:
 	_help.visible = not _help.visible
 	if DisplayServer.is_touchscreen_available():
-		_help.text = "Hold DRIVE to go. Left stick: steer - gentle turns grip; hold a hard turn at speed to drift\nE-BRAKE: tap it into the orange E-BRAKE corners to kick the car sideways\nHOP OUT to walk, walk to your car to get back in"
+		_help.text = "Hold DRIVE to go. Left stick: steer (pull down to back up) - gentle turns grip; hold a hard turn at speed to drift\nE-BRAKE: tap it into the orange E-BRAKE corners to kick the car sideways\nHOP OUT to walk, walk to your car to get back in"
 	else:
-		_help.text = "Hold W to drive     A / D steer: gentle turns grip; hold a hard turn at speed to drift\nSPACE  e-brake: use it on the three orange E-BRAKE corners\nE  hop out / in     R  back on track     M  music     Q  graphics     Esc  pause"
+		_help.text = "Hold W to drive     S back up     A / D steer: gentle turns grip; hold a hard turn at speed to drift\nSPACE  e-brake: use it on the three orange E-BRAKE corners\nE  hop out / in     R  back on track     M  music     Q  graphics     Esc  pause"
 	_help.text += "\n\nDrift to score: longer drifts climb the multiplier; only a real smash loses it.\nKeep drifting to build FLOW - a faster car and a golden trail. Scrapes cost a little flow. Straighten out of a long drift for a boost - sparks go blue, orange, pink as it charges.\nCross the glowing chevron pads on the inside of corners while drifting for an APEX BOOST.\nDrive into the glowing RACE arch to start a race - your drift score pays bonus planks.\nPlace well to win planks, then stop on a blue plate in the stunt park to build ramps and boosts.\nSpend planks at the GARAGE to upgrade engine, tyres and nitro."
 
 

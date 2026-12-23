@@ -640,7 +640,9 @@ func _inputs() -> Array:
 					drifting = false  # straighten the wheel to catch the slide
 			else:
 				_neutral_t = 0.0
-		return [steer_in, btn and not hand, false, drifting, hand]
+		# Back up: pull the stick down (or S / Down). Brakes first, then reverses.
+		var back := Game.is_brake() and not btn
+		return [steer_in, btn and not hand, back, drifting, hand]
 	return _ai_inputs()
 
 
