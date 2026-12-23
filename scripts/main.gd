@@ -76,6 +76,8 @@ var drift_points := 0.0      # live (unbanked) points of the current drift
 var drift_total := 0         # banked this race
 var drift_best := 0
 var apex_hits := 0
+var zone_points := 0.0
+var _zone_hint := -1
 var _drift_time := 0.0
 var _drift_live := false
 var _apex_cd: Array[float] = []
@@ -771,6 +773,8 @@ func _finish_race() -> void:
 ## vignette, faint film grain and a whisper of chromatic fringe at the edges.
 ## One full-screen pass, HIGH/ULTRA only.
 var _grade: CanvasLayer
+var _grade_mat: ShaderMaterial
+var _blur := 0.0
 
 
 func _build_grade() -> void:
@@ -784,12 +788,21 @@ func _build_grade() -> void:
 	sh.code = """
 shader_type canvas_item;
 uniform sampler2D screen_tex : hint_screen_texture, filter_linear;
+uniform float blur = 0.0;
 void fragment() {
 	vec2 uv = SCREEN_UV;
 	vec2 d = uv - 0.5;
 	float r2 = dot(d, d);
-	vec2 off = d * r2 * 0.014;
+	vec2 off = d * r2 * (0.014 + blur * 0.03);
 	vec3 c = vec3(texture(screen_tex, uv + off).r, texture(screen_tex, uv).g, texture(screen_tex, uv - off).b);
+	if (blur > 0.01) {
+		// Speed blur: radial smear toward the edges when boosting / flat out.
+		vec3 acc = c;
+		for (int i = 1; i <= 5; i++) {
+			acc += texture(screen_tex, uv - d * float(i) * blur * 0.018 * smoothstep(0.02, 0.2, r2)).rgb;
+		}
+		c = acc / 6.0;
+	}
 	float l = dot(c, vec3(0.299, 0.587, 0.114));
 	c *= mix(vec3(0.82, 0.78, 1.18), vec3(1.07, 0.97, 0.9), smoothstep(0.08, 0.7, l));
 	c += vec3(0.07, 0.01, 0.14) * (1.0 - smoothstep(0.0, 0.3, l)) * 0.5;
@@ -802,6 +815,7 @@ void fragment() {
 	var m := ShaderMaterial.new()
 	m.shader = sh
 	rect.material = m
+	_grade_mat = m
 	_grade.add_child(rect)
 	Quality.changed.connect(func(_l: int, _n: String) -> void: _grade.visible = Quality.level >= 2)
 	_grade.visible = Quality.level >= 2
@@ -881,7 +895,12 @@ func _update_drift(dt: float, speed: float) -> void:
 		var slip := 0.0
 		if hv.length() > 1.0:
 			slip = absf((-car.global_transform.basis.z).signed_angle_to(hv, Vector3.UP))
-		drift_points += dt * speed * (2.0 + slip * 8.0) * drift_mult()
+		var zone: bool = world.in_drift_zone(world.nearest_index(car.global_position, _zone_hint, 30))
+		_zone_hint = world.nearest_index(car.global_position, _zone_hint, 30)
+		var gain: float = dt * speed * (2.0 + slip * 8.0) * drift_mult() * (2.0 if zone else 1.0)
+		drift_points += gain
+		if zone:
+			zone_points += gain
 		for i in range(world.apexes.size()):
 			var ap: Vector3 = world.apexes[i][0]
 			if _apex_cd[i] <= 0.0 and _flat_dist(car.global_position, ap) < 3.4:
@@ -891,7 +910,7 @@ func _update_drift(dt: float, speed: float) -> void:
 				car.boost_time = maxf(car.boost_time, 1.2 * car.nitro)
 				Sfx.play("turbo", -4.0)
 				toast("APEX BOOST  +%d" % (250 * drift_mult()), 1.2)
-		drift_label.text = "DRIFT  %d   x%d" % [int(drift_points), drift_mult()]
+		drift_label.text = "DRIFT  %d   x%d%s" % [int(drift_points), drift_mult(), "   ZONE x2" if zone else ""]
 		drift_label.modulate = Color(1, 1, 1, 1)
 		drift_label.scale = Vector2.ONE
 	elif _drift_live:
@@ -1241,6 +1260,10 @@ func _process(dt: float) -> void:
 				Sfx.play("chime")
 	_auto_recover(dt, speed)
 	_update_drift(dt, speed)
+	if _grade_mat:
+		var want := clampf((speed - 27.0) / 8.0, 0.0, 0.6) + (0.6 if driving and car.boost_time > 0.0 else 0.0)
+		_blur = lerpf(_blur, minf(want, 1.0), 1.0 - exp(-4.0 * dt))
+		_grade_mat.set_shader_parameter("blur", _blur)
 	if driving and Input.is_action_just_pressed("reset_car"):
 		respawn_car()
 	if _streaks:

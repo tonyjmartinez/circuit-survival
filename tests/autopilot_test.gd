@@ -150,6 +150,10 @@ func _physics_process(_dt: float) -> void:
 				check("planks awarded by place + drift bonus", Game.planks == main.REWARDS[main.last_place - 1] + dbonus,
 					"%d planks, drift score %d (+%d)" % [Game.planks, main.drift_total, dbonus])
 				check("racing line drifts score points", main.drift_total > 0, "%d pts" % main.drift_total)
+				check("drift zones on the sweepers pay double", main.world.drift_zones.size() >= 3 and main.zone_points > 0.0,
+					"%d zones, %d zone pts" % [main.world.drift_zones.size(), int(main.zone_points)])
+				check("drifting lays skid marks", main.car.skids_laid > 20, "%d segments" % main.car.skids_laid)
+				check("animated billboards on the towers", main.world.billboards.size() >= 8, "%d" % main.world.billboards.size())
 				goto("avoid")
 		"avoid":
 			# A rival comes up behind the stopped player car and must steer around it.

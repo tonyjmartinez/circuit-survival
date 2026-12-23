@@ -32,6 +32,10 @@ const SHARP_DEG := 75.0
 var corners: Array = []
 var wet_reflect: MeshInstance3D
 var light_shafts: MultiMeshInstance3D
+var billboards: Array[Transform3D] = []
+var _bb_rng := RandomNumberGenerator.new()
+## Drift zones: [start_idx, end_idx] track ranges over the fast sweepers.
+var drift_zones: Array = []
 const START_LINE := Vector3(-30, 0, -35.4)  # on the spline; race goes +x here
 const START_LINE_2D := Vector2(-30, -35.4)
 
@@ -48,6 +52,7 @@ var apexes: Array = []  # [Vector3 pos, Vector3 dir] inside-line drift boost pad
 
 func _ready() -> void:
 	_rng.seed = 2026
+	_bb_rng.seed = 77
 	_compute_corners()
 	_loop2 = _sample_streets(2.0)
 	for p in _loop2:
@@ -62,6 +67,7 @@ func _ready() -> void:
 	_build_lamps()
 	_build_corner_signs()
 	_build_apex_pads()
+	_build_drift_zones()
 	_build_trees()
 	_build_walls()
 
@@ -112,6 +118,82 @@ func _sample_streets(step: float) -> PackedVector2Array:
 			dd += step
 		carry = dd - seg
 	return out
+
+
+func _build_billboards() -> void:
+	# Animated ad screens: scrolling colour bands, chunky "headline" blocks,
+	# a logo blip and a bright frame. Unshaded and emissive; one draw call.
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode unshaded, shadows_disabled;
+varying flat float seed;
+float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+void vertex() { seed = fract(float(INSTANCE_ID) * 0.6180339); }
+void fragment() {
+	vec2 uv = UV;
+	float t = TIME * (0.4 + seed * 0.5);
+	vec3 a = 0.5 + 0.5 * cos(6.2832 * (seed + vec3(0.0, 0.33, 0.67)));
+	vec3 b = 0.5 + 0.5 * cos(6.2832 * (seed + 0.45 + vec3(0.0, 0.33, 0.67)));
+	float scene = floor(mod(t * 0.35 + seed * 3.0, 3.0));
+	vec3 c = mix(a, b, smoothstep(0.3, 0.7, fract(uv.x * 2.0 - t * 0.5 + uv.y)));
+	// Headline blocks scroll across.
+	vec2 g = vec2(floor((uv.x + t * 0.25) * 14.0), floor(uv.y * 5.0));
+	float txt = step(0.45, h(g + scene * 17.0)) * step(0.55, uv.y) * step(uv.y, 0.85) * step(0.15, fract(uv.y * 5.0));
+	c = mix(c * 0.35, vec3(1.0), txt * step(scene, 1.5));
+	// Logo circle pulsing on the left.
+	float logo = 1.0 - smoothstep(0.16, 0.18, length((uv - vec2(0.18, 0.32)) * vec2(1.7, 1.0)));
+	c = mix(c, b * 1.6, logo * (0.6 + 0.4 * sin(TIME * 3.0 + seed * 9.0)));
+	// Scanlines + frame.
+	c *= 0.82 + 0.18 * step(0.5, fract(uv.y * 60.0));
+	float fr = 1.0 - step(0.03, uv.x) * step(uv.x, 0.97) * step(0.05, uv.y) * step(uv.y, 0.95);
+	c = mix(c, a * 2.0, fr);
+	ALBEDO = c * 1.5;
+}
+"""
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	var q := QuadMesh.new()
+	q.size = Vector2(1, 1)
+	_multimesh(q, billboards, m, false)
+
+
+func _build_drift_zones() -> void:
+	# The fast sweepers (radius >= 20 m) are DRIFT ZONES: drift points x2.
+	# Neon gates mark the entry and exit.
+	var gate_mat := Game.glow(Color(1.0, 0.25, 0.85), 3.0)
+	var posts: Array[Transform3D] = []
+	var bars: Array[Transform3D] = []
+	for k in corners:
+		if k.r < 20.0 or k.deg < 40.0:
+			continue
+		var a: Vector2 = k.c - k.din * (k.t + 8.0)
+		var b: Vector2 = k.c + k.dout * (k.t + 8.0)
+		var i0 := nearest_index(Vector3(a.x, 0, a.y))
+		var i1 := nearest_index(Vector3(b.x, 0, b.y))
+		drift_zones.append([i0, i1])
+		for e in [[a, k.din], [b, k.dout]]:
+			var at: Vector2 = e[0]
+			var dir: Vector2 = e[1]
+			var perp := Vector2(-dir.y, dir.x)
+			for sd in [-1.0, 1.0]:
+				var pp: Vector2 = at + perp * sd * (ROAD_WIDTH * 0.5 + 0.6)
+				posts.append(Transform3D(Basis.from_scale(Vector3(0.3, 4.6, 0.3)), Vector3(pp.x, 2.3, pp.y)))
+			var yaw := atan2(-dir.x, -dir.y)
+			bars.append(Transform3D(Basis(Vector3.UP, yaw) * Basis.from_scale(Vector3(ROAD_WIDTH + 1.5, 0.35, 0.3)), Vector3(at.x, 4.6, at.y)))
+		var lbl := Game.label3d(self, "DRIFT ZONE  x2", Vector3(a.x, 5.6, a.y), Color(1.0, 0.5, 0.95), 64)
+		lbl.rotation.y = atan2(-k.din.x, -k.din.y) + PI
+	_multimesh(BoxMesh.new(), posts, gate_mat, false)
+	_multimesh(BoxMesh.new(), bars, gate_mat, false)
+
+
+func in_drift_zone(idx: int) -> bool:
+	for z in drift_zones:
+		var a: int = z[0]
+		var b: int = z[1]
+		if (a <= b and idx >= a and idx <= b) or (a > b and (idx >= a or idx <= b)):
+			return true
+	return false
 
 
 func nearest_index(p: Vector3, hint := -1, window := 40) -> int:
@@ -625,6 +707,14 @@ func _build_city() -> void:
 				var sh := minf(hgt * 0.6, 9.0)
 				var local := Vector3(side * (w * 0.5 + 0.3), minf(hgt - sh * 0.5 - 1.0, 3.0 + sh * 0.5), sz)
 				signs[ci].append(Transform3D(basis * Basis.from_scale(Vector3(0.35, sh, 1.4)), Vector3(c.x, 0, c.y) + basis * local))
+				# Big animated billboard on the road-facing wall of some inner towers.
+				if hgt > 16.0 and _bb_rng.randf() < 0.45:
+					var nrm: Vector3 = basis * Vector3(side, 0, 0)
+					var bw := d * 0.78
+					var bh := minf(bw * 0.6, hgt * 0.35)
+					var bx := nrm.cross(Vector3.UP).normalized()
+					var bxf := Transform3D(Basis(bx * bw, Vector3.UP * bh, nrm), Vector3(c.x, 0, c.y) + nrm * (w * 0.5 + 0.12) + Vector3(0, hgt * 0.62, 0))
+					billboards.append(bxf)
 				var ci2 := (ci + 1 + _rng.randi() % (NEON.size() - 1)) % NEON.size()
 				signs[ci2].append(Transform3D(basis * Basis.from_scale(Vector3(w + 0.3, 0.35, d + 0.3)), Vector3(c.x, hgt - 0.6, c.y)))
 	# Skyline: tall towers step back in tiers (art-deco setbacks) and the
@@ -667,6 +757,7 @@ func _build_city() -> void:
 	add_child(mmi)
 	for k in signs.keys():
 		_multimesh(BoxMesh.new(), signs[k], Game.glow(NEON[k], 3.5), false)
+	_build_billboards()
 	# Rooftop clutter: AC units, water tanks, stair huts (one draw call).
 	var junk: Array[Transform3D] = []
 	for tw in towers:

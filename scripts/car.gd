@@ -91,6 +91,11 @@ var _trail: ImmediateMesh
 var _trail_pts: Array = []
 static var _trail_mat: ShaderMaterial
 static var _glass_mat: ShaderMaterial
+static var _skid_mm: MultiMesh
+static var _skid_next := 0
+const SKID_MAX := 1400
+var _skid_last: Array = [null, null]
+var skids_laid := 0
 var _sparks: CPUParticles3D
 var _spark_t := 0.0
 var _engine_load := 0.0
@@ -216,8 +221,7 @@ void fragment() {
 	Game.ground_quad(_ground_fx, Vector2(3.0, 5.4), Vector3(0, 0.045, 0), _shadow_mat)
 	_glow_mat = Game.pool_material(Color(body_color, 0.3))
 	Game.ground_quad(_ground_fx, Vector2(5.0, 7.0), Vector3(0, 0.05, 0), _glow_mat)
-	if is_player:
-		Game.ground_quad(_ground_fx, Vector2(9.0, 24.0), Vector3(0, 0.06, -14.0), Game.pool_material(Color(0.95, 0.97, 1.0, 0.3), true))
+	Game.ground_quad(_ground_fx, Vector2(9.0, 24.0), Vector3(0, 0.06, -14.0), Game.pool_material(Color(0.95, 0.97, 1.0, 0.3 if is_player else 0.18), true))
 	# Low-profile wheels with silver spokes.
 	for x in [-1.1, 1.1]:  # tyres poke out past the body so you can see them meet the road
 		for z in [-1.35, 1.35]:
@@ -257,8 +261,8 @@ func apply_upgrades(engine: int, tyres: int, nitro_lvl: int) -> void:
 
 func _build_fx() -> void:
 	_smoke = CPUParticles3D.new()
-	_smoke.amount = 40
-	_smoke.lifetime = 0.9
+	_smoke.amount = 64
+	_smoke.lifetime = 1.3
 	_smoke.emitting = false
 	_smoke.local_coords = false
 	_smoke.position = Vector3(0, 0.3, 1.4)
@@ -270,7 +274,7 @@ func _build_fx() -> void:
 	_smoke.initial_velocity_max = 2.5
 	_smoke.gravity = Vector3(0, 0.6, 0)
 	_smoke.scale_amount_min = 0.6
-	_smoke.scale_amount_max = 1.2
+	_smoke.scale_amount_max = 1.7
 	var curve := Curve.new()
 	curve.add_point(Vector2(0, 0.4))
 	curve.add_point(Vector2(0.5, 1.0))
@@ -425,6 +429,63 @@ func _loft(parent: Node3D, secs: Array, material: Material) -> void:
 	mi.material_override = material
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(mi)
+
+
+## Skid marks: rear tyres lay dark rubber strips while sliding. One shared
+## MultiMesh ring buffer for every car (one draw call, O(1) per segment).
+func _lay_skids(on: bool) -> void:
+	if not on:
+		_skid_last = [null, null]
+		return
+	if _skid_mm == null or not is_instance_valid(_skid_mm.get_meta("node", null)):
+		_skid_mm = MultiMesh.new()
+		_skid_mm.transform_format = MultiMesh.TRANSFORM_3D
+		var q := PlaneMesh.new()
+		q.size = Vector2(1, 1)
+		_skid_mm.mesh = q
+		_skid_mm.instance_count = SKID_MAX
+		for i in range(SKID_MAX):
+			_skid_mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3(0.001, 1, 0.001)), Vector3(0, -50, 0)))
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = _skid_mm
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.custom_aabb = AABB(Vector3(-1000, -60, -1000), Vector3(2000, 120, 2000))
+		var sh := Shader.new()
+		sh.code = """
+shader_type spatial;
+render_mode unshaded, depth_draw_never, cull_disabled, shadows_disabled;
+void fragment() {
+	float e = smoothstep(0.0, 0.25, UV.x) * smoothstep(1.0, 0.75, UV.x);
+	ALBEDO = vec3(0.0);
+	ALPHA = 0.5 * e;
+}
+"""
+		var m := ShaderMaterial.new()
+		m.shader = sh
+		mmi.material_override = m
+		get_tree().current_scene.add_child(mmi)
+		_skid_mm.set_meta("node", mmi)
+		_skid_next = 0
+	for side in range(2):
+		var p := to_global(Vector3(-1.1 if side == 0 else 1.1, 0, 1.35))
+		p.y = 0.04
+		var last = _skid_last[side]
+		if last == null:
+			_skid_last[side] = p
+			continue
+		var lp: Vector3 = last
+		var d := p - lp
+		if d.length() < 0.7:
+			continue
+		if d.length() > 4.0:  # teleport / respawn
+			_skid_last[side] = p
+			continue
+		var z := d.normalized()
+		var x := Vector3.UP.cross(z).normalized()
+		_skid_mm.set_instance_transform(_skid_next, Transform3D(Basis(x * 0.34, Vector3.UP, z * (d.length() + 0.05)), (p + lp) * 0.5))
+		_skid_next = (_skid_next + 1) % SKID_MAX
+		_skid_last[side] = p
+		skids_laid += 1
 
 
 func mt_level() -> int:
@@ -799,6 +860,7 @@ func _physics_process(dt: float) -> void:
 	_prev_f = f
 	forward_speed = f
 	sliding = grounded and absf(l) > 2.5 and absf(f) > 4.0
+	_lay_skids(grounded and (sliding or (drifting and absf(f) > 6.0)))
 	_update_trail(ebrake and grounded and absf(f) > 8.0)
 	_update_visuals(dt, f, lat_acc, long_acc, braking or ebrake)
 
@@ -813,8 +875,15 @@ func _update_visuals(dt: float, f: float, lat_acc: float, long_acc: float, braki
 	_pivot.rotation.x = lerpf(_pivot.rotation.x, pitch, 1.0 - exp(-6.0 * dt))
 	_squash = move_toward(_squash, 0.0, dt * 0.9)
 	_pivot.scale = Vector3(1.0 + _squash * 0.5, 1.0 - _squash, 1.0 + _squash * 0.3)
+	# While sliding, the front wheels point where the car is actually going
+	# (visible counter-steer), otherwise they follow the steering input.
+	var wheel_yaw := -_steer * 0.5
+	var hv := Vector3(velocity.x, 0, velocity.z)
+	if sliding and hv.length() > 4.0:
+		var slip := (-global_transform.basis.z).signed_angle_to(hv, Vector3.UP)
+		wheel_yaw = lerpf(wheel_yaw, clampf(slip, -0.6, 0.6), 0.75)
 	for w in _front_wheels:
-		w.rotation.y = -_steer * 0.5
+		w.rotation.y = lerp_angle(w.rotation.y, wheel_yaw, 1.0 - exp(-14.0 * dt))
 	_wheel_spin += f * dt / WHEEL_R
 	for s in _all_wheels:
 		s.rotation.x = -_wheel_spin
