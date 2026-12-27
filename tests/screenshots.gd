@@ -55,15 +55,23 @@ func _physics_process(_dt: float) -> void:
 			var tg := Vector3(-sin(u), 0, -cos(u))
 			place(sp + Vector3(0, u / TAU * w.SPIRAL_PITCH + 0.05, 0), atan2(-tg.x, -tg.z))
 			main.car.velocity = tg * 10.0
-		221:
+		219:
 			shot("spiral")
+			var fr: Vector2i = main.world.flyover_range
+			var fi: int = fr.x + 34
+			var ft: Vector3 = main.world.tangent_at(fi)
+			place(main.world.point_at(fi) + Vector3(0, main.world.height_at(fi) + 0.05, 0), atan2(-ft.x, -ft.z))
+			main.car.velocity = ft * 20.0
+		227:
+			shot("flyover")
 			var si: int = main.world.start_idx + 30
 			var stg: Vector3 = main.world.tangent_at(si)
 			place(main.world.point_at(si) + Vector3(0, 0.05, 0), atan2(-stg.x, -stg.z))
 			main.car.velocity = Vector3.ZERO
+			main._blur = 0.0
 			main.race_label.text = ""
 			main.menu.show_title()
-		231:
+		237:
 			shot("title")
 			main.menu._close()
 			place(Vector3(-18, 0.05, 5), PI / 2)

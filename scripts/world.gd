@@ -54,6 +54,7 @@ func _ready() -> void:
 	_bb_rng.seed = 77
 	_compute_corners()
 	_loop2 = _sample_streets(2.0)
+	_compute_heights()
 	for p in _loop2:
 		loop.append(Vector3(p.x, 0, p.y))
 	start_idx = nearest_index(START_LINE)
@@ -72,6 +73,7 @@ func _ready() -> void:
 	_build_barriers()
 	_build_gantries()
 	_build_spiral()
+	_build_flyover()
 	_build_skyline()
 	_build_trees()
 	_build_walls()
@@ -163,14 +165,151 @@ void fragment() {
 	_multimesh(q, billboards, m, false)
 
 
+## --- Flyover: the lap climbs onto an elevated, railed deck through corner 4
+const FLYOVER_H := 8.0
+const FLYOVER_CORNER := 4
+var _hprof: PackedFloat32Array = []
+var flyover_range := Vector2i(-1, -1)  # first/last index with height
+
+
+func _idx2(q: Vector2) -> int:
+	var best := 0
+	var bd := INF
+	for i in range(_loop2.size()):
+		var d := q.distance_squared_to(_loop2[i])
+		if d < bd:
+			bd = d
+			best = i
+	return best
+
+
+func _compute_heights() -> void:
+	var n := _loop2.size()
+	_hprof.resize(n)
+	_hprof.fill(0.0)
+	var kp: Dictionary = corners[FLYOVER_CORNER - 1]
+	var k: Dictionary = corners[FLYOVER_CORNER]
+	var kn: Dictionary = corners[(FLYOVER_CORNER + 1) % corners.size()]
+	var a: int = _idx2(kp.c + kp.dout * (kp.t + 6.0))   # leave the previous corner...
+	var e: int = _idx2(kn.c - kn.din * (kn.t + 2.0))    # ...down before the next one
+	var up_len := 26  # indices (2 m each): 52 m climb
+	var dn_len := 20  # 40 m descent
+	var span := (e - a + n) % n
+	for j in range(span + 1):
+		var h := FLYOVER_H
+		if j < up_len:
+			h *= smoothstep(0.0, 1.0, float(j) / up_len)
+		elif j > span - dn_len:
+			h *= smoothstep(0.0, 1.0, float(span - j) / dn_len)
+		_hprof[(a + j) % n] = h
+	flyover_range = Vector2i(a, e)
+
+
+func height_at(i: int) -> float:
+	var n := _hprof.size()
+	return _hprof[(i % n + n) % n] if n > 0 else 0.0
+
+
+## [height, slope] of the road under p (0 off the deck), interpolated.
+func track_height(p: Vector3, hint: int) -> Array:
+	var i := nearest_index(p, hint, 24) if hint >= 0 else nearest_index(p)
+	var h0 := height_at(i)
+	if h0 <= 0.0 and height_at(i + 1) <= 0.0 and height_at(i - 1) <= 0.0:
+		return [0.0, 0.0, i]
+	var q := Vector2(p.x, p.z)
+	if q.distance_to(_loop2[i]) > ROAD_WIDTH * 0.5 + 3.6:
+		return [0.0, 0.0, i]
+	var n := _loop2.size()
+	var a: Vector2 = _loop2[i]
+	var b: Vector2 = _loop2[(i + 1) % n]
+	var t := clampf((q - a).dot(b - a) / maxf((b - a).length_squared(), 0.01), -1.0, 1.0)
+	var h1 := height_at(i + 1) if t >= 0.0 else height_at(i - 1)
+	var h := lerpf(h0, h1, absf(t))
+	return [h, absf(height_at(i + 1) - height_at(i - 1)) / 4.0, i]
+
+
+func _build_flyover() -> void:
+	# Deck skirts, glowing guard rails (with colliders) and pillars.
+	var n := _loop2.size()
+	var edge := ROAD_WIDTH * 0.5 + 3.4
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rails := SurfaceTool.new()
+	rails.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var pillars: Array[Transform3D] = []
+	var body := StaticBody3D.new()
+	for i in range(n):
+		var h0 := height_at(i)
+		var h1 := height_at(i + 1)
+		if h0 <= 0.05 and h1 <= 0.05:
+			continue
+		var p0: Vector2 = _loop2[i]
+		var p1: Vector2 = _loop2[(i + 1) % n]
+		var t0 := (_loop2[(i + 1) % n] - _loop2[(i - 1 + n) % n]).normalized()
+		var t1 := (_loop2[(i + 2) % n] - _loop2[i]).normalized()
+		var n0 := Vector2(-t0.y, t0.x)
+		var n1 := Vector2(-t1.y, t1.x)
+		for sd in [-1.0, 1.0]:
+			var a := Vector3(p0.x + n0.x * edge * sd, h0 + 0.03, p0.y + n0.y * edge * sd)
+			var b := Vector3(p1.x + n1.x * edge * sd, h1 + 0.03, p1.y + n1.y * edge * sd)
+			var dn := Vector3(0, -1.2, 0)
+			for v in [a, b, b + dn, a, b + dn, a + dn]:
+				st.add_vertex(v)
+			if h0 > 0.4:
+				var up := Vector3(0, 1.0, 0)
+				for v in [a, a + up, b + up, a, b + up, b]:
+					rails.add_vertex(v)
+				if i % 2 == 0:
+					var cs := CollisionShape3D.new()
+					var bs := BoxShape3D.new()
+					bs.size = Vector3(0.5, 1.4, (b - a).length() * 2.0 + 0.4)
+					cs.shape = bs
+					var mid := a + Vector3(0, 0.7, 0)
+					cs.transform = Transform3D(Basis(Vector3.UP, atan2(-(b - a).x, -(b - a).z)), mid)
+					body.add_child(cs)
+			if i % 7 == 0 and h0 > 2.0:
+				pillars.append(Transform3D(Basis.from_scale(Vector3(1.1, h0, 1.1)), Vector3(a.x, h0 * 0.5 - 0.6, a.z) - Vector3(n0.x, 0, n0.y) * sd * 1.5))
+		# underside
+		var l0 := Vector3(p0.x - n0.x * edge, h0 - 1.17, p0.y - n0.y * edge)
+		var r0 := Vector3(p0.x + n0.x * edge, h0 - 1.17, p0.y + n0.y * edge)
+		var l1 := Vector3(p1.x - n1.x * edge, h1 - 1.17, p1.y - n1.y * edge)
+		var r1 := Vector3(p1.x + n1.x * edge, h1 - 1.17, p1.y + n1.y * edge)
+		for v in [l0, r0, r1, l0, r1, l1]:
+			st.add_vertex(v)
+	st.generate_normals()
+	var slab := StandardMaterial3D.new()
+	slab.albedo_color = Color(0.22, 0.2, 0.28)
+	slab.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = slab
+	add_child(mi)
+	var rm := MeshInstance3D.new()
+	rm.mesh = rails.commit()
+	var rmat := StandardMaterial3D.new()
+	rmat.albedo_color = Color(0.35, 0.9, 1.0)
+	rmat.emission_enabled = true
+	rmat.emission = Color(0.35, 0.9, 1.0)
+	rmat.emission_energy_multiplier = 2.2
+	rmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	rm.material_override = rmat
+	add_child(rm)
+	_multimesh(BoxMesh.new(), pillars, Game.mat(Color(0.3, 0.28, 0.36)), false)
+	add_child(body)
+	flyover_pillars = pillars.size()
+
+
+var flyover_pillars := 0
+
+
 ## --- Spiral garage: a multi-storey helix ramp to drift up (and launch off) -
-const SPIRAL_C := Vector2(95, -95)
+const SPIRAL_C := Vector2(30, -76)  # right across the start straight from home
 const SPIRAL_R_IN := 7.0
 const SPIRAL_R_OUT := 19.0
 const SPIRAL_R_MID := 13.0
 const SPIRAL_PITCH := 6.0   # metres climbed per lap
-const SPIRAL_TURNS := 3
-const SPIRAL_TOP := 18.0    # = PITCH * TURNS: the roof deck
+const SPIRAL_TURNS := 4
+const SPIRAL_TOP := 24.0    # = PITCH * TURNS: the roof deck
 const SPIRAL_EXIT_A := PI   # gap in the roof parapet: launch off here
 
 
@@ -319,8 +458,34 @@ func _build_spiral() -> void:
 	lane.material_override = slab
 	lane.position = Vector3(SPIRAL_C.x + SPIRAL_R_MID, 0.025, SPIRAL_C.y + lane_len * 0.5)
 	add_child(lane)
-	Game.label3d(self, "SPIRAL GARAGE", c3 + Vector3(0, SPIRAL_TOP + 5.0, 0), Color(1.0, 0.45, 0.85), 220)
-	Game.label3d(self, "DRIFT UP  ^", Vector3(SPIRAL_C.x + SPIRAL_R_MID, 6.5, START_LINE_2D.y - 14.0), Color(0.4, 0.95, 1.0), 120)
+	var sign := Game.label3d(self, "SPIRAL GARAGE", c3 + Vector3(0, SPIRAL_TOP + 9.0, 0), Color(1.0, 0.45, 0.85), 420)
+	sign.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
+	sign.visibility_range_end = 0.0
+	var arrow := Game.label3d(self, "SPIRAL GARAGE  >>  DRIFT UP", Vector3(SPIRAL_C.x + SPIRAL_R_MID + 9.0, 5.5, START_LINE_2D.y - 12.0), Color(0.4, 0.95, 1.0), 200)
+	arrow.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
+	# Beacon: a glowing crown ring and a light column, visible across the city.
+	var ring := TorusMesh.new()
+	ring.inner_radius = SPIRAL_R_OUT - 0.6
+	ring.outer_radius = SPIRAL_R_OUT + 0.6
+	ring.rings = 48
+	ring.ring_segments = 6
+	var ring_mi := MeshInstance3D.new()
+	ring_mi.mesh = ring
+	ring_mi.material_override = Game.glow(Color(1.0, 0.3, 0.75), 3.0)
+	ring_mi.position = c3 + Vector3(0, SPIRAL_TOP + 1.6, 0)
+	add_child(ring_mi)
+	var beam := CylinderMesh.new()
+	beam.top_radius = 1.6
+	beam.bottom_radius = 0.6
+	beam.height = 60.0
+	beam.radial_segments = 10
+	beam.cap_top = false
+	beam.cap_bottom = false
+	var beam_mi := MeshInstance3D.new()
+	beam_mi.mesh = beam
+	beam_mi.material_override = Game.glow(Color(1.0, 0.4, 0.85), 2.0, 0.35)
+	beam_mi.position = c3 + Vector3(0, SPIRAL_TOP + 30.0, 0)
+	add_child(beam_mi)
 	spiral_built = true
 
 
@@ -424,6 +589,7 @@ func _build_gantries() -> void:
 	var half := ROAD_WIDTH * 0.5
 	for i in range(0, n, 35):
 		var p: Vector2 = _loop2[i]
+		var gh := height_at(i)
 		var near := p.distance_to(START_LINE_2D) < 30.0
 		for k in corners:
 			if p.distance_to(k.c) < k.t + 25.0:
@@ -436,9 +602,9 @@ func _build_gantries() -> void:
 		var b := Basis(Vector3.UP, yaw)
 		for sd in [-1.0, 1.0]:
 			var q: Vector2 = p + perp * sd * (half + 1.2)
-			xf.append(Transform3D(b * Basis.from_scale(Vector3(0.5, 9.0, 0.5)), Vector3(q.x, 4.5, q.y)))
-		xf.append(Transform3D(b * Basis.from_scale(Vector3(ROAD_WIDTH + 3.4, 0.4, 0.6)), Vector3(p.x, 9.0, p.y)))
-		xf.append(Transform3D(b * Basis.from_scale(Vector3(ROAD_WIDTH + 2.0, 0.12, 0.2)), Vector3(p.x, 8.6, p.y)))
+			xf.append(Transform3D(b * Basis.from_scale(Vector3(0.5, 9.0 + gh, 0.5)), Vector3(q.x, (9.0 + gh) * 0.5, q.y)))
+		xf.append(Transform3D(b * Basis.from_scale(Vector3(ROAD_WIDTH + 3.4, 0.4, 0.6)), Vector3(p.x, 9.0 + gh, p.y)))
+		xf.append(Transform3D(b * Basis.from_scale(Vector3(ROAD_WIDTH + 2.0, 0.12, 0.2)), Vector3(p.x, 8.6 + gh, p.y)))
 	gantries = xf.size() / 4
 	_multimesh(BoxMesh.new(), xf, Game.glow(Color(0.35, 0.9, 1.0), 2.6), false)
 
@@ -477,7 +643,7 @@ func _build_barriers() -> void:
 			var z := Vector3(seg.x, 0, seg.y) / ln
 			var x := Vector3.UP.cross(z)
 			var mid := (p0 + p1) * 0.5
-			xf.append(Transform3D(Basis(x * 0.55, Vector3.UP * 0.85, z * (ln + 0.05)), Vector3(mid.x, 0.42, mid.y)))
+			xf.append(Transform3D(Basis(x * 0.55, Vector3.UP * 0.85, z * (ln + 0.05)), Vector3(mid.x, 0.42 + height_at(_idx2(mid)), mid.y)))
 	barriers = xf.size()
 	var sh := Shader.new()
 	sh.code = """
@@ -876,8 +1042,9 @@ func _ribbon(a: float, b: float, y: float, material: Material, flip_u := false) 
 		var perp := Vector2(-t.y, t.x)
 		if i > 0:
 			dist += p[i].distance_to(p[i - 1])
-		var l := Vector3(p[i].x + perp.x * b, y, p[i].y + perp.y * b)
-		var r := Vector3(p[i].x + perp.x * a, y, p[i].y + perp.y * a)
+		var yh := y + height_at(i)
+		var l := Vector3(p[i].x + perp.x * b, yh, p[i].y + perp.y * b)
+		var r := Vector3(p[i].x + perp.x * a, yh, p[i].y + perp.y * a)
 		var v := dist / ROAD_WIDTH
 		if i > 0:
 			for q in [[prev_l, ub, prev_v], [prev_r, ua, prev_v], [l, ub, v], [prev_r, ua, prev_v], [r, ua, v], [l, ub, v]]:
@@ -1234,7 +1401,7 @@ func _build_lamps() -> void:
 			var c: Vector2 = _loop2[i] + perp * side * (ROAD_WIDTH * 0.5 + 2.6)
 			if road_distance(Vector3(c.x, 0, c.y)) < ROAD_WIDTH * 0.5 + 1.5:
 				continue
-			if Vector2(c.x, c.y).distance_to(START_LINE_2D) < 12.0:
+			if Vector2(c.x, c.y).distance_to(START_LINE_2D) < 12.0 or height_at(i) > 0.05:
 				continue
 			poles.append(Transform3D(Basis(), Vector3(c.x, 2.5, c.y)))
 			var hc: Vector2 = c - perp * side * 1.0
@@ -1348,7 +1515,7 @@ func _build_apex_pads() -> void:
 			continue
 		var at: Vector2 = k.apex + k.inward * 3.6
 		var dir: Vector2 = (k.din + k.dout).normalized()
-		var p3 := Vector3(at.x, 0.055, at.y)
+		var p3 := Vector3(at.x, 0.055 + height_at(_idx2(at)), at.y)
 		var d3 := Vector3(dir.x, 0, dir.y)
 		apexes.append([p3, d3])
 		xf.append(Transform3D(Basis(Vector3.UP, atan2(-d3.x, -d3.z)), p3))

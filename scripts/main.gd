@@ -1022,7 +1022,7 @@ func respawn_car() -> void:
 	var i: int = racers[0].idx if race_state == "racing" and not racers.is_empty() else world.nearest_index(car.global_position)
 	var p: Vector3 = world.point_at(i)
 	var t: Vector3 = world.tangent_at(i)
-	car.global_transform = Transform3D(Basis(Vector3.UP, atan2(-t.x, -t.z)), p + Vector3(0, 0.6, 0))
+	car.global_transform = Transform3D(Basis(Vector3.UP, atan2(-t.x, -t.z)), p + Vector3(0, 0.6 + world.height_at(i), 0))
 	car.velocity = Vector3.ZERO
 	car.boost_time = 0.0
 	cam.yaw = car.rotation.y

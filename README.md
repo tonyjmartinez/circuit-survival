@@ -18,7 +18,7 @@ planks, build ramps and boost pads, then launch off what you built.
 Progress saves automatically (`user://save_v3.json`, IndexedDB on web).
 
 ## Controls
-One button: hold W (or hold your thumb anywhere on the touch pad) to drive, steer with A/D (slide the thumb sideways). Turn hard at speed to drift; Space (pad up) drifts harder and sharper, S (pad down) drifts softer and shallower, or backs up when slow. Drive up the Spiral Garage off the start straight.
+One button: hold W (or hold your thumb anywhere on the touch pad) to drive, steer with A/D (slide the thumb sideways). Turn hard at speed to drift; Space (pad up) drifts harder and sharper, S (pad down) drifts softer and shallower, or backs up when slow. Drive up the Spiral Garage (the glowing tower right across the start straight from home). The race lap climbs an elevated flyover through corner 4.
 R resets the car onto the track (also automatic mid-race if you're stuck or far off-road).
 | | Keyboard | Touch (landscape) |
 |---|---|---|

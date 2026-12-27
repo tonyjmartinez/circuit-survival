@@ -9,7 +9,7 @@ extends Node
 ## Prints one line per check and TEST PASS / TEST FAIL; exit code 0/1.
 ## Run: godot --headless --fixed-fps 60 res://tests/autopilot_test.tscn
 
-const TIMEOUT_FRAMES := 60 * 420
+const TIMEOUT_FRAMES := 60 * 450
 
 var main: Node3D
 var frames := 0
@@ -102,6 +102,7 @@ var _gentle_drift := false
 var _smash_target: Dictionary = {}
 var _smash_v0 := 0.0
 var _slip_acc := 0.0
+var _race_max_y := 0.0
 var _hard_slip := 0.0
 var _spiral_top := 0.0
 
@@ -125,6 +126,8 @@ func _physics_process(_dt: float) -> void:
 	frames += 1
 	phase_frames += 1
 	var w = main.world
+	if main.race_state == "racing":
+		_race_max_y = maxf(_race_max_y, main.car.global_position.y)
 	match phase:
 		"to_start":
 			if waypoints.is_empty():
@@ -156,6 +159,8 @@ func _physics_process(_dt: float) -> void:
 				for k in range(1, main.racers.size()):
 					var o: Dictionary = main.racers[k]
 					others.append("%.1fs" % o.time if o.done else "%d%%" % int(100.0 * o.prog / (main.LAPS * w.loop.size())))
+				check("race lap climbs the elevated flyover", _race_max_y > w.FLYOVER_H - 0.8 and w.flyover_pillars >= 6,
+					"peak %.1f m, %d pillars" % [_race_max_y, w.flyover_pillars])
 				check("race finishes after %d laps" % main.LAPS, Game.races_run == 1,
 					"place %d, %.1fs; rivals %s" % [main.last_place, Game.best_time, ", ".join(others)])
 				var dbonus: int = mini(main.drift_total / 2500, 6)
@@ -318,7 +323,7 @@ func _physics_process(_dt: float) -> void:
 				var spd: float = Vector3(main.car.velocity.x, 0, main.car.velocity.z).length()
 				Game.touch_gas = spd < 12.0
 				_spiral_top = maxf(_spiral_top, cp.y)
-				if _spiral_top > w.SPIRAL_TOP - 0.5 or phase_frames > 60 * 30:
+				if _spiral_top > w.SPIRAL_TOP - 0.5 or phase_frames > 60 * 50:
 					check("drive up the spiral garage to the roof", _spiral_top > w.SPIRAL_TOP - 0.5,
 						"reached %.1f m of %.0f" % [_spiral_top, w.SPIRAL_TOP])
 					idle()

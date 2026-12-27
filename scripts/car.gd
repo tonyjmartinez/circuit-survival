@@ -593,6 +593,10 @@ func _ramp_height(p: Vector3) -> Array:
 			var h: float = r.height * (along + r.length * 0.5) / r.length
 			if h > best[0]:
 				best = [h, r.height / r.length]
+	if world != null:
+		var th: Array = world.track_height(p, _road_idx)
+		if th[0] > best[0]:
+			best = [th[0], th[1]]
 	if world != null and is_player:
 		var sh: Array = world.spiral_height(p)
 		if sh[0] > best[0]:
