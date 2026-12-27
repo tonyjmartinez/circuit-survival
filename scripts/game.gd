@@ -37,6 +37,8 @@ var bouncers: Array = []  # same shape as boosts
 var touch_move := Vector2.ZERO  # x = right, y = forward
 var touch_gas := false
 var touch_brake := false
+var touch_drift := 0.0  # center pad vertical: +1 pushed up = drift harder, -1 pulled down = softer
+var car_speed := 0.0  # player car speed (touch pad uses it to tell drift-harder from reverse)
 var touch_ebrake := false
 
 
@@ -83,7 +85,18 @@ func is_gas() -> bool:
 
 
 func is_brake() -> bool:
-	return Input.is_action_pressed("brake") or touch_brake or touch_move.y < -0.55
+	return Input.is_action_pressed("brake") or touch_brake or touch_move.y < -0.55 or (touch_drift < -0.5 and car_speed < 4.0)
+
+
+## Drift style while holding the one button: +1 = harder/sharper (Space, or
+## push the pad up), -1 = softer/shallower (S while moving, or pull it down).
+func get_drift_bias() -> float:
+	var b := touch_drift
+	if Input.is_action_pressed("ebrake") or touch_ebrake:
+		b += 1.0
+	if Input.is_action_pressed("brake") and car_speed > 6.0:
+		b -= 1.0
+	return clampf(b, -1.0, 1.0)
 
 
 ## Drive: W / Up / touch DRIVE (steer hard while holding to drift).

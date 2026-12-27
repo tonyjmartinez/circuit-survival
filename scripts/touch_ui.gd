@@ -1,7 +1,8 @@
 extends Control
 ## On-screen controls for phones/tablets (landscape).
-## Left half: floating thumb stick. Right side: one DRIFT button (in car) and a
-## EXIT button when slow enough. On foot: stick only (auto enter / build).
+## In the car: ONE pad - touch anywhere and hold to drive, slide sideways to
+## steer/drift, up = drift harder, down = softer / back up. EXIT button when
+## slow. On foot: floating stick on the left half.
 
 const JOY_RADIUS := 90.0
 const DEADZONE := 0.12
@@ -42,9 +43,8 @@ func _buttons() -> Dictionary:
 	var s := size
 	var b := {}
 	if mode == "car":
-		# Hold DRIVE; steer hard to drift. Small E-BRAKE for the tough corners.
-		b["gas"] = [Vector2(s.x - 150, s.y - 140), 105.0, "DRIVE", Game.PINK]
-		b["ebrake"] = [Vector2(s.x - 330, s.y - 90), 55.0, "E-BRAKE", Color(1.0, 0.6, 0.2)]
+		# One pad, centre-bottom: hold = engine; slide sideways = steer (far =
+		# drift); push up = drift harder, pull down = softer (or back up).
 		if action_label != "":
 			b["action"] = [Vector2(s.x - 110, s.y - 320), 52.0, action_label, Color(0.85, 0.85, 0.85)]
 	return b
@@ -67,7 +67,7 @@ func _input(event: InputEvent) -> void:
 				_btn_touches[event.index] = hit
 				if hit == "action":
 					Game.interact_requested.emit()
-			elif event.position.x < size.x * 0.5 and _joy_index == -1:
+			elif _joy_index == -1 and (mode == "car" or event.position.x < size.x * 0.5):
 				_joy_index = event.index
 				_joy_origin = event.position
 				_joy_pos = event.position
@@ -96,11 +96,17 @@ func _sync() -> void:
 	Game.touch_gas = "gas" in held
 	Game.touch_ebrake = "ebrake" in held
 	Game.touch_brake = "brake" in held
+	Game.touch_drift = 0.0
 	if _joy_index >= 0:
 		var v := ((_joy_pos - _joy_origin) / JOY_RADIUS).limit_length(1.0)
 		if v.length() < DEADZONE:
 			v = Vector2.ZERO
-		Game.touch_move = Vector2(v.x, -v.y)
+		if mode == "car":
+			Game.touch_gas = true  # holding the pad IS the engine
+			Game.touch_move = Vector2(v.x, 0.0)
+			Game.touch_drift = clampf(-v.y * 1.4, -1.0, 1.0)
+		else:
+			Game.touch_move = Vector2(v.x, -v.y)
 	else:
 		Game.touch_move = Vector2.ZERO
 
@@ -108,7 +114,14 @@ func _sync() -> void:
 func _draw() -> void:
 	var font := ThemeDB.fallback_font
 	# Thumb stick
-	var origin := _joy_origin if _joy_index >= 0 else Vector2(170, size.y - 170)
+	var rest := Vector2(size.x * 0.5, size.y - 150) if mode == "car" else Vector2(170, size.y - 170)
+	var origin := _joy_origin if _joy_index >= 0 else rest
+	if mode == "car":
+		var a := 0.75 if _joy_index >= 0 else 0.5
+		draw_string(font, origin + Vector2(-90, -JOY_RADIUS - 14), "HARDER", HORIZONTAL_ALIGNMENT_CENTER, 180, 13, Color(1.0, 0.6, 0.2, a))
+		draw_string(font, origin + Vector2(-90, JOY_RADIUS + 26), "SOFTER / BACK", HORIZONTAL_ALIGNMENT_CENTER, 180, 13, Color(0.5, 0.9, 1.0, a))
+		if _joy_index < 0:
+			draw_string(font, origin + Vector2(-90, 6), "HOLD", HORIZONTAL_ALIGNMENT_CENTER, 180, 18, Color(Game.PINK, 0.9))
 	var knob := origin
 	if _joy_index >= 0:
 		knob = origin + (_joy_pos - origin).limit_length(JOY_RADIUS)

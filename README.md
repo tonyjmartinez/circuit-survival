@@ -18,18 +18,14 @@ planks, build ramps and boost pads, then launch off what you built.
 Progress saves automatically (`user://save_v3.json`, IndexedDB on web).
 
 ## Controls
-Hold W (or DRIVE on touch) to drive; pull the stick down (or S) to back up. Gentle turns grip; hold a hard turn at speed to drift, straighten to catch it and get a boost. Space (or E-BRAKE) is an e-brake for the three orange E-BRAKE corners.
+One button: hold W (or hold your thumb anywhere on the touch pad) to drive, steer with A/D (slide the thumb sideways). Turn hard at speed to drift; Space (pad up) drifts harder and sharper, S (pad down) drifts softer and shallower, or backs up when slow. Drive up the Spiral Garage off the start straight.
 R resets the car onto the track (also automatic mid-race if you're stuck or far off-road).
 | | Keyboard | Touch (landscape) |
 |---|---|---|
-| Steer / walk | A/D (WASD on foot) | Left thumb stick |
-| Gas | W | GAS button |
-| Brake / reverse | S | Stick down |
-| Drift (hold through a turn, release for a boost) | Space | DRIFT button |
-| Hop out | E | HOP OUT button (when slow) |
-| Hop in | walk into the door ring | same |
-| Music on/off | M | – |
-| Reset progress | F9 | – |
+| Steer / walk | A/D (WASD on foot) | Slide the pad sideways (stick on foot) |
+| Drive | hold W | Hold the pad anywhere |
+| Drift harder / sharper | Space | Push the pad up |
+| Drift softer / back up | S | Pull the pad down |
 
 ## Building
 Requires Godot 4.3 + export templates (and the Android SDK for the APK):

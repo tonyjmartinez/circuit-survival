@@ -59,6 +59,8 @@ func _ready() -> void:
 	start_idx = nearest_index(START_LINE)
 	_keepout.append([Vector2(0, 0), 26.0])        # yard
 	_keepout.append([Vector2(-60, 10), 42.0])     # stunt park
+	_keepout.append([SPIRAL_C, SPIRAL_R_OUT + 14.0])  # spiral garage
+	_keepout.append([Vector2(SPIRAL_C.x + SPIRAL_R_MID, (SPIRAL_C.y + START_LINE_2D.y) * 0.5), 10.0])  # its access lane
 	_build_ground()
 	_build_road()
 	_build_start()
@@ -69,6 +71,7 @@ func _ready() -> void:
 	_build_drift_zones()
 	_build_barriers()
 	_build_gantries()
+	_build_spiral()
 	_build_skyline()
 	_build_trees()
 	_build_walls()
@@ -160,6 +163,167 @@ void fragment() {
 	_multimesh(q, billboards, m, false)
 
 
+## --- Spiral garage: a multi-storey helix ramp to drift up (and launch off) -
+const SPIRAL_C := Vector2(95, -95)
+const SPIRAL_R_IN := 7.0
+const SPIRAL_R_OUT := 19.0
+const SPIRAL_R_MID := 13.0
+const SPIRAL_PITCH := 6.0   # metres climbed per lap
+const SPIRAL_TURNS := 3
+const SPIRAL_TOP := 18.0    # = PITCH * TURNS: the roof deck
+const SPIRAL_EXIT_A := PI   # gap in the roof parapet: launch off here
+
+
+## Helix parameter u (0 at the ground entry, grows as you climb) for a point.
+func spiral_u(p: Vector3) -> float:
+	return fposmod(-atan2(p.z - SPIRAL_C.y, p.x - SPIRAL_C.x), TAU)
+
+
+## [height, slope] of the spiral surface nearest the car's own height, or
+## [0, 0] when not on it. Several storeys overlap, so the car's y picks one.
+func spiral_height(p: Vector3) -> Array:
+	var r := Vector2(p.x - SPIRAL_C.x, p.z - SPIRAL_C.y).length()
+	if r > SPIRAL_R_OUT:
+		return [0.0, 0.0]
+	var best := 1e9
+	var slope := 0.0
+	if r >= SPIRAL_R_IN:
+		var u := spiral_u(p)
+		for k in range(SPIRAL_TURNS):
+			var h := (u / TAU + k) * SPIRAL_PITCH
+			if absf(h - p.y) < absf(best - p.y):
+				best = h
+				slope = SPIRAL_PITCH / (TAU * r)
+	if absf(SPIRAL_TOP - p.y) < absf(best - p.y):
+		best = SPIRAL_TOP
+		slope = 0.0
+	if absf(best - p.y) > 1.0:
+		return [0.0, 0.0]
+	return [best, slope]
+
+
+## Inside the garage or on its access lane: paved, never "off-road".
+func in_garage(p: Vector3) -> bool:
+	var q := Vector2(p.x, p.z)
+	if q.distance_to(SPIRAL_C) < SPIRAL_R_OUT + 2.0:
+		return true
+	return absf(q.x - SPIRAL_C.x - SPIRAL_R_MID) < 8.0 and q.y > SPIRAL_C.y - 2.0 and q.y < START_LINE_2D.y
+
+
+var spiral_built := false
+
+
+func _build_spiral() -> void:
+	var c3 := Vector3(SPIRAL_C.x, 0, SPIRAL_C.y)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rails := SurfaceTool.new()
+	rails.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var seg := 40 * SPIRAL_TURNS
+	var du := SPIRAL_TURNS * TAU / seg
+	for i in range(seg):
+		var u0 := i * du
+		var u1 := u0 + du
+		var h0 := u0 / TAU * SPIRAL_PITCH + 0.03
+		var h1 := u1 / TAU * SPIRAL_PITCH + 0.03
+		var d0 := Vector3(cos(u0), 0, -sin(u0))
+		var d1 := Vector3(cos(u1), 0, -sin(u1))
+		var a := c3 + d0 * SPIRAL_R_IN + Vector3(0, h0, 0)
+		var b := c3 + d0 * SPIRAL_R_OUT + Vector3(0, h0, 0)
+		var cc := c3 + d1 * SPIRAL_R_OUT + Vector3(0, h1, 0)
+		var dd := c3 + d1 * SPIRAL_R_IN + Vector3(0, h1, 0)
+		st.set_normal(Vector3.UP)
+		for v in [a, b, cc, a, cc, dd]:
+			st.add_vertex(v)
+		var drop := Vector3(0, -0.6, 0)  # slab thickness (underside edge)
+		for v in [b, b + drop, cc + drop, b, cc + drop, cc]:
+			st.add_vertex(v)
+		# glowing rails on both edges (both faces)
+		for edge in [[b, cc], [a, dd]]:
+			var e0: Vector3 = edge[0]
+			var e1: Vector3 = edge[1]
+			var up := Vector3(0, 0.85, 0)
+			for v in [e0, e0 + up, e1 + up, e0, e1 + up, e1, e0, e1 + up, e0 + up, e0, e1, e1 + up]:
+				rails.add_vertex(v)
+	var slab := StandardMaterial3D.new()
+	slab.albedo_color = Color(0.17, 0.16, 0.22)
+	slab.roughness = 0.6
+	slab.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var ramp := MeshInstance3D.new()
+	ramp.mesh = st.commit()
+	ramp.material_override = slab
+	add_child(ramp)
+	var rm := MeshInstance3D.new()
+	rm.mesh = rails.commit()
+	rm.material_override = Game.glow(Color(1.0, 0.3, 0.75), 2.4)
+	add_child(rm)
+	# core, roof deck, pillars
+	var core := CylinderMesh.new()
+	core.top_radius = SPIRAL_R_IN - 0.2
+	core.bottom_radius = SPIRAL_R_IN - 0.2
+	core.height = SPIRAL_TOP + 1.0
+	core.radial_segments = 20
+	var core_mi := MeshInstance3D.new()
+	core_mi.mesh = core
+	core_mi.material_override = Game.mat(Color(0.28, 0.26, 0.34))
+	core_mi.position = c3 + Vector3(0, core.height * 0.5, 0)
+	add_child(core_mi)
+	var deck := CylinderMesh.new()
+	deck.top_radius = SPIRAL_R_OUT + 0.4
+	deck.bottom_radius = SPIRAL_R_OUT + 0.4
+	deck.height = 0.6
+	deck.radial_segments = 32
+	var deck_mi := MeshInstance3D.new()
+	deck_mi.mesh = deck
+	deck_mi.material_override = slab
+	deck_mi.position = c3 + Vector3(0, SPIRAL_TOP - 0.27, 0)
+	add_child(deck_mi)
+	var pillars: Array[Transform3D] = []
+	for j in range(16):
+		var a := j * TAU / 16.0
+		var q := c3 + Vector3(cos(a), 0, sin(a)) * (SPIRAL_R_OUT + 0.9)
+		pillars.append(Transform3D(Basis.from_scale(Vector3(0.7, SPIRAL_TOP + 1.2, 0.7)), q + Vector3(0, (SPIRAL_TOP + 1.2) * 0.5, 0)))
+	_multimesh(BoxMesh.new(), pillars, Game.glow(Color(0.35, 0.9, 1.0), 1.6), false)
+	# Colliders: core, outer wall (open at the ground entry; low at the roof exit)
+	var body := StaticBody3D.new()
+	var ccs := CollisionShape3D.new()
+	var cyl := CylinderShape3D.new()
+	cyl.radius = SPIRAL_R_IN - 0.2
+	cyl.height = SPIRAL_TOP + 2.0
+	ccs.shape = cyl
+	ccs.position = c3 + Vector3(0, cyl.height * 0.5, 0)
+	body.add_child(ccs)
+	var nseg := 36
+	var wr := SPIRAL_R_OUT + 0.6
+	for j in range(nseg):
+		var a := (j + 0.5) * TAU / nseg
+		var y0 := 0.0
+		var y1 := SPIRAL_TOP + 1.3
+		if a > TAU - 0.15 or a < 1.15:
+			y0 = 4.2  # ground entry: drive in under the first storey
+		if absf(angle_difference(a, SPIRAL_EXIT_A)) < 0.25:
+			y1 = SPIRAL_TOP - 0.7  # roof exit: the deck edge is open
+		var bs := BoxShape3D.new()
+		bs.size = Vector3(TAU * wr / nseg + 0.4, y1 - y0, 0.6)
+		var cs := CollisionShape3D.new()
+		cs.shape = bs
+		cs.transform = Transform3D(Basis(Vector3.UP, -a + PI * 0.5), c3 + Vector3(cos(a) * wr, (y0 + y1) * 0.5, sin(a) * wr))
+		body.add_child(cs)
+	add_child(body)
+	# Access lane from the start straight, and a sign
+	var lane_len := START_LINE_2D.y - SPIRAL_C.y
+	var lane := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(12.0, lane_len)
+	lane.mesh = pm
+	lane.material_override = slab
+	lane.position = Vector3(SPIRAL_C.x + SPIRAL_R_MID, 0.025, SPIRAL_C.y + lane_len * 0.5)
+	add_child(lane)
+	Game.label3d(self, "SPIRAL GARAGE", c3 + Vector3(0, SPIRAL_TOP + 5.0, 0), Color(1.0, 0.45, 0.85), 220)
+	Game.label3d(self, "DRIFT UP  ^", Vector3(SPIRAL_C.x + SPIRAL_R_MID, 6.5, START_LINE_2D.y - 14.0), Color(0.4, 0.95, 1.0), 120)
+	spiral_built = true
+
+
 ## --- Breakables: trees and street lamps snap away when you hit them ------
 var breakables: Array = []  # {pos, r, kind, parts:[[MultiMesh, idx, Transform3D]], broken, t}
 var _debris := {}           # kind -> Array[CPUParticles3D] pool
@@ -192,13 +356,32 @@ func break_at(pos: Vector3, radius: float, vel: Vector3) -> int:
 	return count
 
 
+func prewarm_debris() -> void:
+	_ensure_debris("tree")
+	_ensure_debris("lamp")
+
+
 func _burst(kind: String, at: Vector3, vel: Vector3) -> void:
+	_ensure_debris(kind)
+	var pool2: Array = _debris[kind]
+	for j in range(2):  # two emitters: two colours of chunks
+		var ps2: CPUParticles3D = pool2[(_debris_i + j) % pool2.size()]
+		ps2.global_position = at + Vector3(0, 1.8 if kind == "tree" else 2.5, 0)
+		var dir := vel.normalized() * 0.8 + Vector3.UP
+		ps2.direction = dir.normalized()
+		ps2.visible = true
+		ps2.restart()
+	_debris_i = (_debris_i + 2) % 6
+
+
+func _ensure_debris(kind: String) -> void:
 	if not _debris.has(kind):
 		var pool: Array = []
 		var cols: Array = [Color(0.38, 0.62, 0.46), Color(0.4, 0.28, 0.2)] if kind == "tree" else [Color(0.55, 0.55, 0.62), Color(1.0, 0.85, 0.6)]
 		for i in range(6):
 			var ps := CPUParticles3D.new()
 			ps.one_shot = true
+			ps.visible = false  # no draw call until something breaks
 			ps.emitting = false
 			ps.amount = 28
 			ps.lifetime = 1.6
@@ -221,14 +404,6 @@ func _burst(kind: String, at: Vector3, vel: Vector3) -> void:
 			add_child(ps)
 			pool.append(ps)
 		_debris[kind] = pool
-	var pool2: Array = _debris[kind]
-	for j in range(2):  # two emitters: two colours of chunks
-		var ps2: CPUParticles3D = pool2[(_debris_i + j) % pool2.size()]
-		ps2.global_position = at + Vector3(0, 1.8 if kind == "tree" else 2.5, 0)
-		var dir := vel.normalized() * 0.8 + Vector3.UP
-		ps2.direction = dir.normalized()
-		ps2.restart()
-	_debris_i = (_debris_i + 2) % 6
 
 
 func _process(dt: float) -> void:
@@ -675,7 +850,7 @@ void fragment() {
 		acc += max(c - vec3(0.42), vec3(0.0)) * w;
 		ws += w;
 	}
-	ALBEDO = acc / ws * (0.5 + 1.1 * puddle) * (0.35 + fres) * 1.6;
+	ALBEDO = acc / ws * (0.35 + 0.9 * puddle) * (0.25 + fres) * 0.6;
 }
 """
 	var m := ShaderMaterial.new()
@@ -1098,7 +1273,7 @@ void vertex() { hgt = VERTEX.y / 4.8 + 0.5; }
 void fragment() {
 	float edge = pow(clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 1.6);
 	float fade = smoothstep(0.0, 0.35, hgt) * (0.35 + 0.65 * hgt);
-	ALBEDO = vec3(1.0, 0.78, 0.5) * edge * fade * 0.16;
+	ALBEDO = vec3(1.0, 0.78, 0.5) * edge * fade * 0.07;
 }
 """
 	var cm := ShaderMaterial.new()

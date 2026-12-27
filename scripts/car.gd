@@ -22,6 +22,7 @@ const AUTO_DRIFT_HOLD := 0.25    # ...held this long...
 const AUTO_DRIFT_SPEED := 15.0   # ...above this speed kicks a drift
 const COAST := 2.5
 const WHEELBASE := 2.6
+const ROAD_HALF_OFF := 10.6  # half of the 20 m road + a little
 const MAX_STEER := 0.55
 const GRIP := 32.0
 const DRIFT_GRIP := 12.0
@@ -47,6 +48,7 @@ var drift_charge := 0.0
 var drifting := false  # player drift state (one-button model)
 var mt_charge := 0.0
 var _db := 0.0
+var drift_style := 0.0  # -1 soft .. +1 hard (player input)
 var _commit_t := 0.0
 var flow_mult := 1.0  # FLOW raises top speed (set by main)
 var _yaw_rate := 0.0
@@ -591,6 +593,10 @@ func _ramp_height(p: Vector3) -> Array:
 			var h: float = r.height * (along + r.length * 0.5) / r.length
 			if h > best[0]:
 				best = [h, r.height / r.length]
+	if world != null and is_player:
+		var sh: Array = world.spiral_height(p)
+		if sh[0] > best[0]:
+			best = sh
 	return best
 
 
@@ -620,7 +626,9 @@ func _inputs() -> Array:
 		var steer_in := Game.get_move().x
 		steer_in = signf(steer_in) * pow(absf(steer_in), 1.4)  # soft centre: small inputs stay small
 		var btn := Game.is_drive()
-		var hand := Game.is_ebrake()  # for the few marked tough corners
+		var bias := Game.get_drift_bias()
+		var hand := bias > 0.6  # drift HARDER: kick the rear out, sharper angle
+		var soft := bias < -0.3  # drift SOFTER: shallow, grippy, fast line
 		var f0 := forward_speed
 		var pdt := get_physics_process_delta_time()
 		# One button. Grip by default; only a committed, sharp turn at speed
@@ -630,7 +638,8 @@ func _inputs() -> Array:
 		# speed above the floor; slow or gentle turns never slide.
 		var gd := minf(MAX_STEER, atan(GRIP * grip_mult * 1.05 * WHEELBASE / maxf(f0 * f0, 1.0)))
 		var lat_demand := f0 * f0 * tan(absf(steer_in) * gd) / WHEELBASE
-		if btn and f0 > AUTO_DRIFT_SPEED and lat_demand > DRIFT_LAT_DEMAND:
+		var demand := DRIFT_LAT_DEMAND * (1.0 - 0.35 * maxf(bias, 0.0) + 0.3 * maxf(-bias, 0.0))
+		if btn and f0 > AUTO_DRIFT_SPEED and lat_demand > demand:
 			_commit_t += pdt
 		else:
 			_commit_t = maxf(0.0, _commit_t - pdt * 2.0)
@@ -646,8 +655,9 @@ func _inputs() -> Array:
 			else:
 				_neutral_t = 0.0
 		# Back up: pull the stick down (or S / Down). Brakes first, then reverses.
-		var back := Game.is_brake() and not btn
-		return [steer_in, btn and not hand, back, drifting, hand]
+		var back := Game.is_brake() and (not btn or (soft and f0 < 4.0))
+		drift_style = bias
+		return [steer_in, btn and not hand and not back, back, drifting, hand, soft]
 	return _ai_inputs()
 
 
@@ -714,7 +724,8 @@ func _physics_process(dt: float) -> void:
 	var braking: bool = inp[2]
 	var ebrake: bool = inp[3]
 	var hand: bool = inp[4] if inp.size() > 4 else false
-	_db = move_toward(_db, 1.0 if ebrake else 0.0, dt * (5.0 if ebrake else 2.5))  # drift blend: no snapping
+	var soft: bool = inp[5] if inp.size() > 5 else false
+	_db = move_toward(_db, (0.55 if soft else 1.0) if ebrake else 0.0, dt * (5.0 if ebrake else 2.5))  # drift blend: no snapping
 	# Steering is quick at low speed and calmer at high speed (less twitchy).
 	var rate := (STEER_RATE if absf(steer_target) > absf(_steer) else STEER_RETURN) * lerpf(1.25, 0.8, clampf(forward_speed / MAX_SPEED, 0.0, 1.0))
 	_steer = move_toward(_steer, steer_target, rate * dt)
@@ -739,7 +750,7 @@ func _physics_process(dt: float) -> void:
 			_road_idx = -1  # periodic full resync (cheap once a second)
 		var rd: Array = world.road_distance_near(global_position, _road_idx)
 		_road_idx = rd[1]
-		offroad = rd[0] > 8.6
+		offroad = rd[0] > ROAD_HALF_OFF and not world.in_garage(global_position)
 	var vmax := top_speed * flow_mult * (OFFROAD_FACTOR if offroad else 1.0)
 	if boost_time > 0.0:
 		boost_time -= dt

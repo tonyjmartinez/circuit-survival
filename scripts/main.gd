@@ -82,6 +82,7 @@ var zone_points := 0.0
 ## warmer screen: opt-in intensity for players who keep the chain going.
 var flow := 0.0
 var smashes := 0
+var prewarmed := 0
 var flow_peak := 0.0
 var flow_label: Label
 var _zone_hint := -1
@@ -137,6 +138,7 @@ func _ready() -> void:
 	cam.snap()
 	_build_streaks()
 	_build_grade()
+	_prewarm_shaders()
 	menu = MenuScript.new()
 	add_child(menu)
 	if not Game.skip_title:
@@ -193,7 +195,7 @@ void sky() {
 	col = mix(col, mid, smoothstep(0.08, 0.32, h));
 	col = mix(col, top, smoothstep(0.3, 0.9, h));
 	col *= 0.8 + 0.5 * pow(sdot, 3.0);                        // brighter toward the sun
-	col += vec3(1.0, 0.6, 0.3) * pow(sdot, 12.0) * 0.6;       // sun haze
+	col += vec3(1.0, 0.6, 0.3) * pow(sdot, 12.0) * 0.3;       // sun haze
 	col += vec3(1.0, 0.85, 0.6) * pow(sdot, 200.0) * 1.5;     // glow
 	col += vec3(1.0, 0.95, 0.85) * smoothstep(0.9993, 0.9997, sdot) * 4.0;  // disc
 	if (!AT_CUBEMAP_PASS && h > 0.02) {
@@ -219,19 +221,20 @@ void sky() {
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_exposure = 1.05
 	env.glow_enabled = true
-	env.glow_intensity = 1.0
-	env.glow_strength = 1.1
-	env.glow_bloom = 0.08
-	env.glow_hdr_threshold = 0.85
-	env.set_glow_level(1, 0.6)
-	env.set_glow_level(3, 1.0)
-	env.set_glow_level(5, 0.7)  # wide soft halo around neon
+	# Crisp, not hazy: tight glow on genuinely bright things only.
+	env.glow_intensity = 0.7
+	env.glow_strength = 1.0
+	env.glow_bloom = 0.0
+	env.glow_hdr_threshold = 1.05
+	env.set_glow_level(1, 0.45)
+	env.set_glow_level(3, 0.55)
+	env.set_glow_level(5, 0.12)
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.75, 0.42, 0.36)
-	env.fog_density = 0.0042  # warm aerial haze: distance melts into the sunset
+	env.fog_density = 0.0024  # light warm haze, distance stays readable
 	env.adjustment_enabled = true
-	env.adjustment_contrast = 1.08
+	env.adjustment_contrast = 1.14
 	env.adjustment_saturation = 1.12
 	env.fog_sky_affect = 0.0
 	var we := WorldEnvironment.new()
@@ -792,6 +795,65 @@ var _grade_mat: ShaderMaterial
 var _blur := 0.0
 
 
+## Startup stutter fix: every shader compiles the first time something using
+## it is drawn. Draw a tiny sample of every material (instanced and plain
+## variants) right in front of the camera for a few frames behind the title
+## screen, so nothing compiles mid-race.
+func _prewarm_shaders() -> void:
+	car._update_trail(false)
+	car._lay_skids(true)
+	car._lay_skids(false)
+	world.prewarm_debris()
+	var plain := {}
+	var inst := {}
+	var stack: Array = [self]
+	while not stack.is_empty():
+		var nd: Node = stack.pop_back()
+		stack.append_array(nd.get_children())
+		var mats: Array = []
+		if nd is GeometryInstance3D and nd.material_override:
+			mats.append(nd.material_override)
+		if nd is MeshInstance3D and nd.mesh and not (nd.mesh is ImmediateMesh):
+			for si in range(nd.mesh.get_surface_count()):
+				var sm: Material = nd.get_active_material(si)
+				if sm:
+					mats.append(sm)
+		var instanced: bool = nd is MultiMeshInstance3D or nd is CPUParticles3D
+		for m in mats:
+			var mm: Material = m
+			while mm != null:
+				(inst if instanced else plain)[mm] = true
+				mm = mm.next_pass
+	var holder := Node3D.new()
+	holder.position = Vector3(0, 0, -1.6)
+	cam.add_child(holder)
+	var q := QuadMesh.new()
+	q.size = Vector2(0.04, 0.04)
+	var i := 0
+	for m in plain.keys():
+		var mi := MeshInstance3D.new()
+		mi.mesh = q
+		mi.material_override = m
+		mi.position = Vector3((i % 20) * 0.05 - 0.5, (i / 20) * 0.05 - 0.3, 0)
+		holder.add_child(mi)
+		i += 1
+	for m in inst.keys():
+		var mmm := MultiMesh.new()
+		mmm.transform_format = MultiMesh.TRANSFORM_3D
+		mmm.use_custom_data = true
+		mmm.use_colors = true
+		mmm.mesh = q
+		mmm.instance_count = 1
+		mmm.set_instance_transform(0, Transform3D(Basis(), Vector3((i % 20) * 0.05 - 0.5, (i / 20) * 0.05 - 0.3, 0)))
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mmm
+		mmi.material_override = m
+		holder.add_child(mmi)
+		i += 1
+	prewarmed = i
+	get_tree().create_timer(0.25).timeout.connect(holder.queue_free)
+
+
 func _build_grade() -> void:
 	_grade = CanvasLayer.new()
 	_grade.layer = -1
@@ -808,7 +870,7 @@ void fragment() {
 	vec2 uv = SCREEN_UV;
 	vec2 d = uv - 0.5;
 	float r2 = dot(d, d);
-	vec2 off = d * r2 * (0.014 + blur * 0.03);
+	vec2 off = d * r2 * (0.005 + blur * 0.03);
 	vec3 c = vec3(texture(screen_tex, uv + off).r, texture(screen_tex, uv).g, texture(screen_tex, uv - off).b);
 	if (blur > 0.01) {
 		// Speed blur: radial smear toward the edges when boosting / flat out.
@@ -823,7 +885,7 @@ void fragment() {
 	c += vec3(0.08, 0.03, 0.08) * (1.0 - smoothstep(0.0, 0.3, l)) * 0.5;
 	c *= 1.0 - smoothstep(0.1, 0.55, r2) * 0.45;
 	float g = fract(sin(dot(floor(uv * vec2(960.0, 540.0)) + floor(TIME * 24.0) * 7.31, vec2(12.9898, 78.233))) * 43758.5453);
-	c += (g - 0.5) * 0.03;
+	c += (g - 0.5) * 0.012;
 	COLOR = vec4(c, 1.0);
 }
 """
@@ -1293,6 +1355,7 @@ func _process(dt: float) -> void:
 				create_tween().tween_property(big_label, "modulate:a", 0.0, 0.8).set_delay(1.0)
 				Sfx.play("chime")
 	_auto_recover(dt, speed)
+	Game.car_speed = speed if driving else 0.0
 	_update_drift(dt, speed)
 	if driving and speed > 3.0:
 		var smashed: int = world.break_at(car.global_position, 1.5, car.velocity)
@@ -1343,7 +1406,7 @@ func _process(dt: float) -> void:
 	if driving:
 		touch_ui.set_mode("car")
 		touch_ui.set_action("HOP OUT" if speed < 6.0 and not busy and race_state == "free" else "")
-		help_label.text = "W drive   S back up   A/D steer (hold hard = drift)   SPACE e-brake   E hop out"
+		help_label.text = "W drive   A/D steer (hard = drift)   SPACE drift harder   S softer / back up   E hop out"
 	else:
 		touch_ui.set_mode("foot")
 		touch_ui.set_action("")

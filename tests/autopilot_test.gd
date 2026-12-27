@@ -101,6 +101,9 @@ func walk_to(target: Vector3) -> float:
 var _gentle_drift := false
 var _smash_target: Dictionary = {}
 var _smash_v0 := 0.0
+var _slip_acc := 0.0
+var _hard_slip := 0.0
+var _spiral_top := 0.0
 
 
 func idle() -> void:
@@ -108,6 +111,7 @@ func idle() -> void:
 	Game.touch_gas = false
 	Game.touch_brake = false
 	Game.touch_ebrake = false
+	Game.touch_drift = 0.0
 
 
 func place_car(pos: Vector3, yaw: float) -> void:
@@ -292,14 +296,41 @@ func _physics_process(_dt: float) -> void:
 				check("smashing barely slows the car", _smash_v0 > 0.0 and v1 > _smash_v0 * 0.8,
 					"%.1f -> %.1f m/s" % [_smash_v0, v1])
 				idle()
-				goto("autodrift")
+				goto("spiral")
+		"spiral":
+			# Drive up the spiral garage: the helix ramp climbs three storeys.
+			var c2: Vector2 = w.SPIRAL_C
+			if phase_frames == 1:
+				idle()
+				place_car(Vector3(c2.x + w.SPIRAL_R_MID, 0.05, c2.y + 30.0), 0.0)  # facing -z, toward the entry
+				_spiral_top = 0.0
+			else:
+				var cp: Vector3 = main.car.global_position
+				var u: float = w.spiral_u(cp)
+				var r: float = Vector2(cp.x - c2.x, cp.z - c2.y).length()
+				var tang := Vector3(-sin(u), 0, -cos(u))
+				var outward := Vector3(cos(u), 0, -sin(u))
+				var want: Vector3 = tang + outward * (w.SPIRAL_R_MID - r) * 0.3
+				if cp.z > c2.y + 1.0 and cp.y < 1.0:
+					want = Vector3(0, 0, -1) + Vector3(c2.x + w.SPIRAL_R_MID - cp.x, 0, 0) * 0.3  # approach lane
+				var right: Vector3 = main.car.global_transform.basis.x
+				Game.touch_move = Vector2(clampf(want.normalized().dot(right) * 3.0, -1.0, 1.0), 0)
+				var spd: float = Vector3(main.car.velocity.x, 0, main.car.velocity.z).length()
+				Game.touch_gas = spd < 12.0
+				_spiral_top = maxf(_spiral_top, cp.y)
+				if _spiral_top > w.SPIRAL_TOP - 0.5 or phase_frames > 60 * 30:
+					check("drive up the spiral garage to the roof", _spiral_top > w.SPIRAL_TOP - 0.5,
+						"reached %.1f m of %.0f" % [_spiral_top, w.SPIRAL_TOP])
+					idle()
+					goto("autodrift")
 		"autodrift":
 			# One button, no brakes: gentle and medium turns and quick full-lock
 			# taps must grip; only a held sharp turn at speed drifts.
 			var s2: int = w.start_idx + 40
 			var t3: Vector3 = w.tangent_at(s2)
 			var seg := [[0.3, "gentle", 24.0], [0.6, "medium", 24.0], [1.0, "tap", 24.0], [1.0, "sharp", 24.0], [0.4, "ebrake", 24.0],
-				[0.3, "gentle at top speed", 38.0], [0.85, "hard turn at 20 m/s", 20.0], [0.85, "hard turn at 28 m/s", 28.0], [0.85, "hard turn at 36 m/s", 36.0]]
+				[0.3, "gentle at top speed", 38.0], [0.85, "hard turn at 20 m/s", 20.0], [0.85, "hard turn at 28 m/s", 28.0], [0.85, "hard turn at 36 m/s", 36.0],
+				[1.0, "drift harder", 28.0], [1.0, "drift softer", 28.0]]
 			var nseg := seg.size()
 			var k: int = mini(phase_frames / 40, nseg - 1)
 			var lf: int = phase_frames % 40
@@ -329,11 +360,25 @@ func _physics_process(_dt: float) -> void:
 				var on: bool = seg[k][1] != "tap" or lf < 13  # a tap is ~0.2 s at full lock
 				Game.touch_move = Vector2(seg[k][0] if on else 0.0, 0)
 				Game.touch_ebrake = seg[k][1] == "ebrake" and lf < 20
+				Game.touch_drift = 1.0 if seg[k][1] == "drift harder" else (-1.0 if seg[k][1] == "drift softer" else 0.0)
 				if main.car.drifting:
 					_gentle_drift = true
+				if lf > 20:
+					var fw: Vector3 = -main.car.global_transform.basis.z
+					var hv: Vector3 = Vector3(main.car.velocity.x, 0, main.car.velocity.z)
+					_slip_acc += rad_to_deg(absf(fw.signed_angle_to(hv, Vector3.UP))) if hv.length() > 3.0 else 0.0
 			elif lf == 36:
 				var name: String = seg[k][1]
-				if name == "sharp":
+				Game.touch_drift = 0.0
+				var slip_avg: float = _slip_acc / 15.0
+				_slip_acc = 0.0
+				if name == "drift harder":
+					_hard_slip = slip_avg
+					check("drift harder (pad up / Space) drifts", _gentle_drift, "drifted: %s, slip %.0f deg" % [_gentle_drift, slip_avg])
+				elif name == "drift softer":
+					check("drift softer (pad down / S) holds a shallower angle", _gentle_drift and slip_avg < _hard_slip - 3.0,
+						"drifted: %s, slip %.0f vs hard %.0f deg" % [_gentle_drift, slip_avg, _hard_slip])
+				elif name == "sharp":
 					check("held sharp turn at speed drifts", _gentle_drift, "drifted: %s" % _gentle_drift)
 				elif name.begins_with("hard turn"):
 					check("drift triggers consistently: %s" % name, _gentle_drift, "drifted: %s" % _gentle_drift)
