@@ -169,6 +169,8 @@ func _physics_process(_dt: float) -> void:
 				check("racing line drifts score points", main.drift_total > 0, "%d pts" % main.drift_total)
 				check("drifting builds FLOW (faster car)", main.flow_peak > 0.15, "peak flow %.2f" % main.flow_peak)
 				check("drifting lays skid marks", main.car.skids_laid > 20, "%d segments" % main.car.skids_laid)
+				check("wide run-off: buildings stand well back from the road", main.world.building_gap >= 15.0 and main.world.ROAD_WIDTH >= 24.0,
+					"road %.0f m, nearest building %.1f m past the edge" % [main.world.ROAD_WIDTH, main.world.building_gap])
 				check("light gantries span the straights", main.world.gantries >= 6, "%d" % main.world.gantries)
 				check("animated billboards on the towers", main.world.billboards.size() >= 8, "%d" % main.world.billboards.size())
 				goto("avoid")

@@ -179,6 +179,7 @@ func _toggle_music() -> void:
 func _cycle_gfx() -> void:
 	Quality.auto = false
 	Quality.set_level((Quality.level + 1) % 4)
+	Quality._save()
 	_refresh()
 
 

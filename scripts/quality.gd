@@ -15,24 +15,45 @@ var auto := true
 var _acc := 0.0
 var _frames := 0
 var _slow_strikes := 0
-var _warmup := 3.0
+var _warmup := 2.0
+var _calib := 12.0  # first seconds after warm-up: settle fast, in one step
+const SAVE_PATH := "user://quality.cfg"
 
 
 func _ready() -> void:
-	if OS.has_feature("web"):
-		level = 2
-	elif OS.has_feature("mobile"):
+	# Phones in a browser report "web", not "mobile": they used to start on
+	# HIGH and then step down level by level - each step a visible hitch in
+	# the first seconds. Start phones low, and remember what fit last time.
+	var phone_web := OS.has_feature("web_android") or OS.has_feature("web_ios") \
+		or (OS.has_feature("web") and DisplayServer.is_touchscreen_available())
+	if phone_web or OS.has_feature("mobile"):
 		level = 1
+	elif OS.has_feature("web"):
+		level = 2
 	else:
 		level = 3
+	var cfg := ConfigFile.new()
+	if OS.has_feature("template") and cfg.load(SAVE_PATH) == OK:
+		level = clampi(int(cfg.get_value("q", "level", level)), 0, 3)
+		auto = bool(cfg.get_value("q", "auto", true))
 	get_viewport().size_changed.connect(apply)
 	apply()
+
+
+func _save() -> void:
+	if not OS.has_feature("template"):
+		return  # only exported builds remember (keeps test runs repeatable)
+	var cfg := ConfigFile.new()
+	cfg.set_value("q", "level", level)
+	cfg.set_value("q", "auto", auto)
+	cfg.save(SAVE_PATH)
 
 
 func _unhandled_input(e: InputEvent) -> void:
 	if e is InputEventKey and e.pressed and not e.echo and e.keycode == KEY_Q:
 		auto = false
 		set_level((level + 3) % 4)
+		_save()
 
 
 func set_level(l: int) -> void:
@@ -71,14 +92,18 @@ func _process(delta: float) -> void:
 		return
 	_acc += delta
 	_frames += 1
-	if _acc >= 2.0:
+	var calibrating := _calib > 0.0
+	_calib -= delta
+	if _acc >= (1.0 if calibrating else 2.0):
 		var fps := _frames / _acc
 		_acc = 0.0
 		_frames = 0
-		if fps < 50.0:
+		if fps < 45.0:
 			_slow_strikes += 1
-			if _slow_strikes >= 2:
+			if calibrating or _slow_strikes >= 2:
 				_slow_strikes = 0
-				set_level(level - 1)
+				# Way too slow: jump straight to where it fits (one hitch, not three).
+				set_level(level - (2 if fps < 25.0 else 1))
+				_save()
 		else:
 			_slow_strikes = 0

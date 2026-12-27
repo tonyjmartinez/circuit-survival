@@ -6,7 +6,7 @@ extends Node3D
 ## Exposes `loop` (closed, dense polyline of the circuit, ~2 m spacing, in
 ## race direction) and helpers for distances/tangents along it.
 
-const ROAD_WIDTH := 20.0  # wide futuristic boulevards
+const ROAD_WIDTH := 24.0  # wide futuristic boulevards
 ## Fast boulevard circuit: nine corners, long straights and big drift
 ## sweepers (radius 45-90 m), two tighter right-handers for the e-brake.
 const LOOP_CTRL := [
@@ -1069,21 +1069,24 @@ func _build_start() -> void:
 	var white := Game.mat(Color(1, 1, 1))
 	var dark := Game.mat(Color(0.15, 0.15, 0.2))
 	# Checkered line across the road (road runs along x here)
-	for i in range(14):
+	var nck := int(ROAD_WIDTH)
+	for i in range(nck):
 		for j in range(2):
-			Game.box(s, Vector3(0.7, 0.02, 1.0), Vector3(-0.35 + j * 0.7, 0.05, -6.5 + i), white if (i + j) % 2 == 0 else dark)
-	# Arch
+			Game.box(s, Vector3(0.7, 0.02, 1.0), Vector3(-0.35 + j * 0.7, 0.05, -nck * 0.5 + 0.5 + i), white if (i + j) % 2 == 0 else dark)
+	# Arch: posts stand off the road (half width + sidewalk)
 	var red := Game.mat(Color(0.95, 0.3, 0.3))
-	for z in [-8.6, 8.6]:
+	var hw := ROAD_WIDTH * 0.5 + 2.0
+	for z in [-hw, hw]:
 		Game.cylinder(s, 0.45, 0.55, 8.0, Vector3(0, 4.0, z), red, true)
 		Game.sphere(s, 0.7, Vector3(0, 8.2, z), Game.mat(Game.YELLOW), true)
-	Game.box(s, Vector3(1.2, 2.0, 18.0), Vector3(0, 7.2, 0), Game.mat(Color(0.98, 0.98, 0.95)), true)
+	Game.box(s, Vector3(1.2, 2.0, hw * 2.0 + 0.8), Vector3(0, 7.2, 0), Game.mat(Color(0.98, 0.98, 0.95)), true)
 	for y in [6.1, 8.3]:
-		Game.box(s, Vector3(1.3, 0.12, 18.4), Vector3(0, y, 0), Game.glow(Color(0.3, 1.0, 1.0), 3.0))
-	for z in [-8.6, 8.6]:
+		Game.box(s, Vector3(1.3, 0.12, hw * 2.0 + 1.2), Vector3(0, y, 0), Game.glow(Color(0.3, 1.0, 1.0), 3.0))
+	for z in [-hw, hw]:
 		Game.box(s, Vector3(0.12, 7.6, 1.2), Vector3(0, 3.8, z), Game.glow(Color(1.0, 0.3, 0.6), 2.5))
-	for i in range(18):
-		Game.box(s, Vector3(1.22, 0.5, 1.0), Vector3(0, 6.45 if i % 2 == 0 else 7.95, -8.5 + i), dark)
+	var nb := int(hw * 2.0)
+	for i in range(nb):
+		Game.box(s, Vector3(1.22, 0.5, 1.0), Vector3(0, 6.45 if i % 2 == 0 else 7.95, -hw + 0.5 + i), dark)
 	for face in [-1.0, 1.0]:
 		var t := Label3D.new()
 		t.text = "RACE"
@@ -1245,6 +1248,11 @@ void fragment() {
 	return m
 
 
+## Clear space between the road edge and any building (run-off for drifts).
+const RUNOFF := 18.0
+var building_gap := INF  # closest building face to the road edge (m)
+
+
 func _build_city() -> void:
 	var towers: Array = []  # [Transform3D, Color custom]
 	var signs := {}         # color index -> Array[Transform3D]
@@ -1252,7 +1260,7 @@ func _build_city() -> void:
 		signs[k] = [] as Array[Transform3D]
 	var placed: Array = []  # [Vector2, radius]
 	var n := _loop2.size()
-	for ring in [[24.0, 34.0, 8.0, 26.0], [52.0, 78.0, 14.0, 55.0]]:
+	for ring in [[38.0, 50.0, 8.0, 26.0], [64.0, 90.0, 14.0, 55.0]]:
 		for i in range(0, n, 5):
 			var t := (_loop2[(i + 1) % n] - _loop2[(i - 1 + n) % n]).normalized()
 			var perp := Vector2(-t.y, t.x)
@@ -1262,9 +1270,15 @@ func _build_city() -> void:
 				var w := _rng.randf_range(7.0, 12.0)
 				var d := _rng.randf_range(7.0, 12.0)
 				var r := maxf(w, d) * 0.6
-				if road_distance(Vector3(c.x, 0, c.y)) < ROAD_WIDTH * 0.5 + r + 6.0:
+				if road_distance(Vector3(c.x, 0, c.y)) < ROAD_WIDTH * 0.5 + r + RUNOFF:
 					continue
 				var ok := true
+				for k in corners:  # drifts swing wide: extra room on the outside of corners
+					var ko: Vector2 = k.o
+					var dk := c.distance_to(ko)
+					if dk > k.r and dk < k.r + ROAD_WIDTH * 0.5 + r + RUNOFF + 10.0 and c.distance_to(k.c) < k.t + 40.0:
+						ok = false
+						break
 				for k in _keepout:
 					if c.distance_to(k[0]) < r + k[1]:
 						ok = false
@@ -1275,6 +1289,7 @@ func _build_city() -> void:
 				if not ok:
 					continue
 				placed.append([c, r])
+				building_gap = minf(building_gap, road_distance(Vector3(c.x, 0, c.y)) - ROAD_WIDTH * 0.5 - r)
 				var hgt := _rng.randf_range(ring[2], ring[3])
 				var yaw := atan2(t.x, t.y)
 				var basis := Basis(Vector3.UP, yaw)
