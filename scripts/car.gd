@@ -13,7 +13,7 @@ signal turbo  # player launched off a ramp: free boost
 signal drift_boost(charge: float)  # released a drift held >= 0.5 s
 signal mini_turbo(level: int)       # released a charged e-brake
 
-const MAX_SPEED := 40.0  # ~145 km/h down wide boulevards
+const MAX_SPEED := 34.0  # ~120 km/h: room to set up drifts between corners
 const REVERSE_MAX := 10.0
 const ACCEL := 17.0
 const BRAKE := 34.0

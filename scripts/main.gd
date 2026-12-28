@@ -185,26 +185,26 @@ float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
 void sky() {
 	vec3 d = EYEDIR;
 	float h = d.y;
-	vec3 sd = normalize(vec3(0.92, 0.075, -0.38));
+	vec3 sd = normalize(vec3(0.55, 0.5, -0.45));
 	float sdot = max(dot(d, sd), 0.0);
-	vec3 hor = vec3(1.0, 0.55, 0.3);
-	vec3 low = vec3(0.85, 0.38, 0.42);
-	vec3 mid = vec3(0.32, 0.18, 0.42);
-	vec3 top = vec3(0.06, 0.06, 0.2);
+	vec3 hor = vec3(0.8, 0.82, 0.84);   // hazy city horizon
+	vec3 low = vec3(0.68, 0.76, 0.86);
+	vec3 mid = vec3(0.48, 0.63, 0.84);
+	vec3 top = vec3(0.26, 0.44, 0.74);
 	vec3 col = mix(hor, low, smoothstep(0.0, 0.1, h));
 	col = mix(col, mid, smoothstep(0.08, 0.32, h));
 	col = mix(col, top, smoothstep(0.3, 0.9, h));
-	col *= 0.8 + 0.5 * pow(sdot, 3.0);                        // brighter toward the sun
-	col += vec3(1.0, 0.6, 0.3) * pow(sdot, 12.0) * 0.3;       // sun haze
+	col *= 0.95 + 0.15 * pow(sdot, 3.0);                        // brighter toward the sun
+	col += vec3(1.0, 0.95, 0.85) * pow(sdot, 12.0) * 0.15;       // sun haze
 	col += vec3(1.0, 0.85, 0.6) * pow(sdot, 200.0) * 1.5;     // glow
 	col += vec3(1.0, 0.95, 0.85) * smoothstep(0.9993, 0.9997, sdot) * 4.0;  // disc
 	if (!AT_CUBEMAP_PASS && h > 0.02) {
 		vec2 cp = d.xz / (h + 0.15) * vec2(1.2, 4.0);
 		float cl = smoothstep(0.55, 0.85, vn(cp * 1.3 + vec2(TIME * 0.01, 0.0)) * 0.7 + vn(cp * 4.0) * 0.3);
-		vec3 cc = mix(vec3(1.0, 0.62, 0.5), vec3(1.0, 0.85, 0.65), pow(sdot, 4.0));
+		vec3 cc = mix(vec3(0.9, 0.92, 0.95), vec3(1.0, 0.98, 0.94), pow(sdot, 4.0));
 		col = mix(col, cc, cl * 0.55 * smoothstep(0.02, 0.12, h) * (1.0 - smoothstep(0.35, 0.7, h)));
 	}
-	if (h < 0.0) col = mix(hor * 0.6, vec3(0.2, 0.1, 0.12), smoothstep(0.0, -0.25, h));
+	if (h < 0.0) col = mix(hor * 0.8, vec3(0.35, 0.35, 0.36), smoothstep(0.0, -0.25, h));
 	COLOR = col;
 }
 """
@@ -215,36 +215,36 @@ void sky() {
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.85, 0.6, 0.6)
-	env.ambient_light_energy = 0.55
+	env.ambient_light_color = Color(0.66, 0.72, 0.82)
+	env.ambient_light_energy = 0.8
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 1.05
+	env.tonemap_exposure = 1.0
 	env.glow_enabled = true
 	# Crisp, not hazy: tight glow on genuinely bright things only.
-	env.glow_intensity = 0.7
+	env.glow_intensity = 0.3
 	env.glow_strength = 1.0
 	env.glow_bloom = 0.0
-	env.glow_hdr_threshold = 1.05
+	env.glow_hdr_threshold = 1.5
 	env.set_glow_level(1, 0.45)
 	env.set_glow_level(3, 0.55)
 	env.set_glow_level(5, 0.12)
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.75, 0.42, 0.36)
-	env.fog_density = 0.0024  # light warm haze, distance stays readable
+	env.fog_light_color = Color(0.74, 0.78, 0.84)
+	env.fog_density = 0.0026  # city air: distant blocks fade blue-grey
 	env.adjustment_enabled = true
-	env.adjustment_contrast = 1.14
-	env.adjustment_saturation = 1.12
+	env.adjustment_contrast = 1.05
+	env.adjustment_saturation = 0.92
 	env.fog_sky_affect = 0.0
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
 
 	var moon := DirectionalLight3D.new()
-	moon.light_color = Color(1.0, 0.72, 0.45)  # low golden sun
-	moon.light_energy = 0.95
-	moon.rotation_degrees = Vector3(-12, 112, 0)
+	moon.light_color = Color(1.0, 0.94, 0.84)  # afternoon sun
+	moon.light_energy = 1.2
+	moon.rotation_degrees = Vector3(-35, 125, 0)
 	# No real-time shadows: cars carry blob shadows and the night scene reads
 	# through neon and fake light pools instead (huge win on web/mobile).
 	moon.shadow_enabled = false
@@ -864,13 +864,15 @@ func _build_grade() -> void:
 	var sh := Shader.new()
 	sh.code = """
 shader_type canvas_item;
-uniform sampler2D screen_tex : hint_screen_texture, filter_linear;
+uniform sampler2D screen_tex : hint_screen_texture, filter_nearest;
 uniform float blur = 0.0;
 void fragment() {
-	vec2 uv = SCREEN_UV;
+	// Low-res look: sample on a coarse ~480-line pixel grid.
+	vec2 px = vec2(480.0 * SCREEN_PIXEL_SIZE.y / SCREEN_PIXEL_SIZE.x, 480.0);
+	vec2 uv = (floor(SCREEN_UV * px) + 0.5) / px;
 	vec2 d = uv - 0.5;
 	float r2 = dot(d, d);
-	vec2 off = d * r2 * (0.005 + blur * 0.03);
+	vec2 off = d * r2 * (blur * 0.03);
 	vec3 c = vec3(texture(screen_tex, uv + off).r, texture(screen_tex, uv).g, texture(screen_tex, uv - off).b);
 	if (blur > 0.01) {
 		// Speed blur: radial smear toward the edges when boosting / flat out.
@@ -881,9 +883,8 @@ void fragment() {
 		c = acc / 6.0;
 	}
 	float l = dot(c, vec3(0.299, 0.587, 0.114));
-	c *= mix(vec3(0.9, 0.78, 1.05), vec3(1.1, 0.98, 0.84), smoothstep(0.08, 0.7, l));
-	c += vec3(0.08, 0.03, 0.08) * (1.0 - smoothstep(0.0, 0.3, l)) * 0.5;
-	c *= 1.0 - smoothstep(0.1, 0.55, r2) * 0.45;
+	c *= mix(vec3(0.97, 0.98, 1.03), vec3(1.03, 1.0, 0.96), smoothstep(0.08, 0.7, l));
+	c *= 1.0 - smoothstep(0.15, 0.6, r2) * 0.25;
 	float g = fract(sin(dot(floor(uv * vec2(960.0, 540.0)) + floor(TIME * 24.0) * 7.31, vec2(12.9898, 78.233))) * 43758.5453);
 	c += (g - 0.5) * 0.012;
 	COLOR = vec4(c, 1.0);
@@ -956,7 +957,7 @@ func _build_streaks() -> void:
 
 
 func _apply_rain() -> void:
-	_rain.emitting = Quality.level >= 1
+	_rain.emitting = false  # daytime: no floating motes
 	_rain.amount = 140 if Quality.level >= 2 else 60
 
 
@@ -1406,7 +1407,7 @@ func _process(dt: float) -> void:
 	if driving:
 		touch_ui.set_mode("car")
 		touch_ui.set_action("HOP OUT" if speed < 6.0 and not busy and race_state == "free" else "")
-		help_label.text = "W drive   A/D steer (hard = drift)   SPACE drift harder   S softer / back up   E hop out"
+		help_label.text = "W drive   A/D steer (turn in hard = drift)   SPACE e-brake for hairpins   S brake / back up   E hop out"
 	else:
 		touch_ui.set_mode("foot")
 		touch_ui.set_action("")

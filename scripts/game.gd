@@ -94,8 +94,6 @@ func get_drift_bias() -> float:
 	var b := touch_drift
 	if Input.is_action_pressed("ebrake") or touch_ebrake:
 		b += 1.0
-	if Input.is_action_pressed("brake") and car_speed > 6.0:
-		b -= 1.0
 	return clampf(b, -1.0, 1.0)
 
 

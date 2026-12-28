@@ -336,8 +336,7 @@ func _physics_process(_dt: float) -> void:
 			var s2: int = w.start_idx + 40
 			var t3: Vector3 = w.tangent_at(s2)
 			var seg := [[0.3, "gentle", 24.0], [0.6, "medium", 24.0], [1.0, "tap", 24.0], [1.0, "sharp", 24.0], [0.4, "ebrake", 24.0],
-				[0.3, "gentle at top speed", 38.0], [0.85, "hard turn at 20 m/s", 20.0], [0.85, "hard turn at 28 m/s", 28.0], [0.85, "hard turn at 36 m/s", 36.0],
-				[1.0, "drift harder", 28.0], [1.0, "drift softer", 28.0]]
+				[0.3, "gentle at top speed", 38.0], [0.85, "hard turn at 20 m/s", 20.0], [0.85, "hard turn at 28 m/s", 28.0], [0.85, "hard turn at 36 m/s", 36.0]]
 			var nseg := seg.size()
 			var k: int = mini(phase_frames / 40, nseg - 1)
 			var lf: int = phase_frames % 40
@@ -442,7 +441,15 @@ func _physics_process(_dt: float) -> void:
 						rights += 1
 					else:
 						lefts += 1
-				check("fast course: few corners, both directions", mini(lefts, rights) >= 2 and main.world.corners.size() <= 10,
+				var sweep := 0
+				var hair := 0
+				for kk in main.world.corners:
+					if kk.r >= 40.0 and kk.deg >= 60.0:
+						sweep += 1
+					if kk.tough and kk.deg >= 85.0 and kk.r <= 30.0:
+						hair += 1
+				check("sweepers for drifting and hairpins for the e-brake", sweep >= 5 and hair >= 4, "%d sweepers, %d hairpins" % [sweep, hair])
+				check("many corners, both directions", mini(lefts, rights) >= 4 and main.world.corners.size() >= 12,
 					"%d left, %d right" % [lefts, rights])
 				check("E-BRAKE boards mark the tough corners", main.world.corner_signs == main.world.TOUGH_CORNERS.size(), "%d signs" % main.world.corner_signs)
 				check("lap split shown during the race", main.lap_splits.size() >= 1, str(main.lap_splits))

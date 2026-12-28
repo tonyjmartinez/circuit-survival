@@ -44,9 +44,9 @@ func _physics_process(_dt: float) -> void:
 		200:
 			shot("racing")
 			main.cancel_race("")
-			var ci: int = main.world.nearest_index(Vector3(200, 0, -290))  # approaching a sharp corner
+			var ci: int = main.world.nearest_index(Vector3(-150, 0, -385))  # approaching a drift sweeper
 			var ct: Vector3 = main.world.tangent_at(ci)
-			place(main.world.point_at(ci) + Vector3(0, 0.05, 0), atan2(-ct.x, -ct.z))
+			place(main.world.point_at(ci) + Vector3(0, 0.05 + main.world.height_at(ci), 0), atan2(-ct.x, -ct.z))
 		215:
 			shot("corner")
 			var w = main.world
