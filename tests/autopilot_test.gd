@@ -171,6 +171,17 @@ func _physics_process(_dt: float) -> void:
 				check("drifting lays skid marks", main.car.skids_laid > 20, "%d segments" % main.car.skids_laid)
 				check("wide run-off: buildings stand well back from the road", main.world.building_gap >= 15.0 and main.world.ROAD_WIDTH >= 24.0,
 					"road %.0f m, nearest building %.1f m past the edge" % [main.world.ROAD_WIDTH, main.world.building_gap])
+				var vp: Viewport = main.get_viewport()
+				var ws := DisplayServer.window_get_size()
+				DisplayServer.window_set_size(Vector2i(720, 1280))
+				vp.size = Vector2i(720, 1280)
+				main._check_orientation()
+				var shown: bool = main.rotate_hint.visible and get_tree().paused
+				vp.size = Vector2i(1280, 720)
+				DisplayServer.window_set_size(ws)
+				main._check_orientation()
+				check("portrait shows the rotate-to-landscape card (and pauses)", shown and not main.rotate_hint.visible and not get_tree().paused,
+					"portrait card %s, landscape clear %s" % [shown, not main.rotate_hint.visible])
 				check("light gantries span the straights", main.world.gantries >= 6, "%d" % main.world.gantries)
 				check("animated billboards on the towers", main.world.billboards.size() >= 8, "%d" % main.world.billboards.size())
 				goto("avoid")

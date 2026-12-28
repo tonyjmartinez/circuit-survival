@@ -1,0 +1,9 @@
+# Deployed by .github/workflows/deploy-worker.yml (or `npx wrangler deploy` here).
+name = "circuit-survival"
+main = "index.js"
+compatibility_date = "2024-11-01"
+workers_dev = true
+
+[vars]
+# Branch whose dist/web the site serves (switch to "main" after merging).
+GIT_REF = "claude/clever-tesla-yt2bq3"

@@ -138,6 +138,7 @@ func _ready() -> void:
 	cam.snap()
 	_build_streaks()
 	_build_grade()
+	_build_rotate_hint()
 	_prewarm_shaders()
 	menu = MenuScript.new()
 	add_child(menu)
@@ -793,6 +794,49 @@ func _finish_race() -> void:
 var _grade: CanvasLayer
 var _grade_mat: ShaderMaterial
 var _blur := 0.0
+
+
+## Landscape only: in portrait (phone browser held upright) cover the screen
+## with a "rotate" card and pause the game until the phone is turned.
+var rotate_hint: CanvasLayer
+var _rotate_paused := false
+
+
+func _build_rotate_hint() -> void:
+	rotate_hint = CanvasLayer.new()
+	rotate_hint.layer = 120
+	rotate_hint.process_mode = Node.PROCESS_MODE_ALWAYS
+	var bg := ColorRect.new()
+	bg.color = Color(0.08, 0.09, 0.11)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	rotate_hint.add_child(bg)
+	var lbl := Label.new()
+	lbl.text = "Turn your phone sideways\\n\\nCircuit Survival plays in landscape"
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl.add_theme_font_size_override("font_size", 40)
+	lbl.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.add_child(lbl)
+	add_child(rotate_hint)
+	get_viewport().size_changed.connect(_check_orientation)
+	_check_orientation()
+
+
+func is_portrait() -> bool:
+	var s := get_viewport().get_visible_rect().size
+	return s.y > s.x * 1.05
+
+
+func _check_orientation() -> void:
+	var portrait := is_portrait()
+	rotate_hint.visible = portrait
+	if portrait and not get_tree().paused:
+		get_tree().paused = true
+		_rotate_paused = true
+	elif not portrait and _rotate_paused:
+		get_tree().paused = false
+		_rotate_paused = false
 
 
 ## Startup stutter fix: every shader compiles the first time something using

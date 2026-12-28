@@ -1,0 +1,20 @@
+name: Deploy Worker
+# Redeploys the Cloudflare Worker whenever its code changes on the served
+# branch or main. The game files themselves need no deploy: the Worker reads
+# dist/web from GitHub on request.
+on:
+  push:
+    branches: [main, "claude/clever-tesla-yt2bq3"]
+    paths: ["worker/**", ".github/workflows/deploy-worker.yml"]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: worker
