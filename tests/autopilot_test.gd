@@ -159,7 +159,7 @@ func _physics_process(_dt: float) -> void:
 				for k in range(1, main.racers.size()):
 					var o: Dictionary = main.racers[k]
 					others.append("%.1fs" % o.time if o.done else "%d%%" % int(100.0 * o.prog / (main.LAPS * w.loop.size())))
-				check("race lap climbs the elevated flyover", _race_max_y > w.FLYOVER_H - 0.8 and w.flyover_pillars >= 6,
+				check("race lap drives up the spiral ramp onto the highway", _race_max_y > w.FLYOVER_H - 0.8 and w.flyover_pillars >= 6,
 					"peak %.1f m, %d pillars" % [_race_max_y, w.flyover_pillars])
 				check("race finishes after %d laps" % main.LAPS, Game.races_run == 1,
 					"place %d, %.1fs; rivals %s" % [main.last_place, Game.best_time, ", ".join(others)])
@@ -182,6 +182,7 @@ func _physics_process(_dt: float) -> void:
 				main._check_orientation()
 				check("portrait shows the rotate-to-landscape card (and pauses)", shown and not main.rotate_hint.visible and not get_tree().paused,
 					"portrait card %s, landscape clear %s" % [shown, not main.rotate_hint.visible])
+				check("highway gantries carry green direction boards", main.world.highway_signs >= 4, "%d boards" % main.world.highway_signs)
 				check("light gantries span the straights", main.world.gantries >= 6, "%d" % main.world.gantries)
 				check("animated billboards on the towers", main.world.billboards.size() >= 8, "%d" % main.world.billboards.size())
 				goto("avoid")
@@ -262,7 +263,7 @@ func _physics_process(_dt: float) -> void:
 			if phase_frames == 1:
 				main.zone_points = 0.0
 				var t: Vector3 = w.tangent_at(s0)
-				place_car(w.point_at(s0) + Vector3(0, 0.05, 0), atan2(-t.x, -t.z))
+				place_car(w.point_at(s0) + Vector3(0, 0.05 + w.height_at(s0), 0), atan2(-t.x, -t.z))
 				main.car.velocity = t * 28.0
 			elif phase_frames < 80:
 				Game.touch_gas = true
@@ -314,7 +315,7 @@ func _physics_process(_dt: float) -> void:
 				check("smashing barely slows the car", _smash_v0 > 0.0 and v1 > _smash_v0 * 0.8,
 					"%.1f -> %.1f m/s" % [_smash_v0, v1])
 				idle()
-				goto("spiral")
+				goto("autodrift")
 		"spiral":
 			# Drive up the spiral garage: the helix ramp climbs three storeys.
 			var c2: Vector2 = w.SPIRAL_C
@@ -457,10 +458,15 @@ func _physics_process(_dt: float) -> void:
 				for kk in main.world.corners:
 					if kk.r >= 40.0 and kk.deg >= 60.0:
 						sweep += 1
-					if kk.tough and kk.deg >= 85.0 and kk.r <= 30.0:
+					if kk.tough and kk.deg >= 85.0 and kk.r <= 40.0:
 						hair += 1
-				check("sweepers for drifting and hairpins for the e-brake", sweep >= 5 and hair >= 4, "%d sweepers, %d hairpins" % [sweep, hair])
-				check("many corners, both directions", mini(lefts, rights) >= 4 and main.world.corners.size() >= 12,
+				var rmin := 999.0
+				for kk in main.world.corners:
+					if kk.deg >= 30.0:
+						rmin = minf(rmin, kk.r)
+				check("gentler turns: drift sweepers, no corner tighter than r 26 m", sweep >= 4 and hair >= 2 and rmin >= 26.0,
+					"%d sweepers, %d e-brake corners, tightest r %.0f m" % [sweep, hair, rmin])
+				check("many corners, both directions", mini(lefts, rights) >= 3 and main.world.corners.size() >= 12,
 					"%d left, %d right" % [lefts, rights])
 				check("E-BRAKE boards mark the tough corners", main.world.corner_signs == main.world.TOUGH_CORNERS.size(), "%d signs" % main.world.corner_signs)
 				check("lap split shown during the race", main.lap_splits.size() >= 1, str(main.lap_splits))

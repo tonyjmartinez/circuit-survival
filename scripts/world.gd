@@ -7,28 +7,33 @@ extends Node3D
 ## race direction) and helpers for distances/tangents along it.
 
 const ROAD_WIDTH := 24.0  # wide futuristic boulevards
-## City circuit: 15 corners - six flowing sweepers (r 40-55 m) for long
-## steady drifts, four tight hairpins for the e-brake, and quick kinks.
+## Highway circuit: start straight, a two-lap SPIRAL RAMP up to an elevated
+## highway (14 m) with gentle sweepers, a ramp down that crosses OVER the
+## start straight, then two tighter right-handers back to the line.
 const LOOP_CTRL := [
-	Vector2(170, -35.4),
-	Vector2(185, -150),
-	Vector2(265, -225),
-	Vector2(255, -335),
-	Vector2(150, -300),
-	Vector2(90, -385),
-	Vector2(-20, -425),
-	Vector2(-90, -335),
-	Vector2(-175, -400),
-	Vector2(-280, -345),
-	Vector2(-255, -240),
-	Vector2(-120, -215),
-	Vector2(-150, -130),
-	Vector2(-285, -110),
-	Vector2(-265, -35.4),
+	Vector2(266, -35.4),
+	Vector2(266, -276),
+	Vector2(214, -276),
+	Vector2(214, -224),
+	Vector2(266, -224),
+	Vector2(266, -276),
+	Vector2(214, -276),
+	Vector2(214, -224),
+	Vector2(266, -224),
+	Vector2(266, -405),
+	Vector2(60, -385),
+	Vector2(-200, -405),
+	Vector2(-195, -120),
+	Vector2(-200, 90),
+	Vector2(-290, 90),
+	Vector2(-290, -35.4),
 ]
-const CORNER_RADII := [50.0, 60.0, 40.0, 20.0, 45.0, 55.0, 40.0, 20.0, 50.0, 40.0, 20.0, 28.0, 35.0, 22.0, 40.0]
-## Tight hairpins (90-103 deg, r 20-28 m): marked E-BRAKE.
-const TOUGH_CORNERS := [3, 7, 11, 13]
+const CORNER_RADII := [50.0, 26.0, 26.0, 26.0, 26.0, 26.0, 26.0, 26.0, 26.0, 50.0, 60.0, 50.0, 60.0, 40.0, 35.0, 35.0]
+## Road height (m) at each corner's apex; between corners it blends smoothly.
+## Corners 1-8 are the spiral ramp (two laps round one square, climbing).
+const CORNER_H := [0.00, 1.75, 3.50, 5.25, 7.00, 8.75, 10.50, 12.25, 14.00, 14.00, 14.00, 14.00, 12.00, 4.00, 0.00, 0.00]
+## The two tighter right-handers back onto the start straight: E-BRAKE.
+const TOUGH_CORNERS := [14, 15]
 const SHARP_DEG := 75.0
 ## Per-corner geometry, filled in _ready: {c, din, dout, r, t, deg, inward, apex}
 var corners: Array = []
@@ -37,6 +42,7 @@ var light_shafts: MultiMeshInstance3D
 var tower_mat: ShaderMaterial
 var barriers := 0
 var gantries := 0
+var highway_signs := 0
 var billboards: Array[Transform3D] = []
 var _bb_rng := RandomNumberGenerator.new()
 ## Drift zones: [start_idx, end_idx] track ranges over the fast sweepers.
@@ -66,8 +72,6 @@ func _ready() -> void:
 	start_idx = nearest_index(START_LINE)
 	_keepout.append([Vector2(0, 0), 26.0])        # yard
 	_keepout.append([Vector2(-60, 10), 42.0])     # stunt park
-	_keepout.append([SPIRAL_C, SPIRAL_R_OUT + 14.0])  # spiral garage
-	_keepout.append([Vector2(SPIRAL_C.x + SPIRAL_R_MID, (SPIRAL_C.y + START_LINE_2D.y) * 0.5), 10.0])  # its access lane
 	_build_ground()
 	_build_road()
 	_build_start()
@@ -78,7 +82,6 @@ func _ready() -> void:
 	_build_drift_zones()
 	_build_barriers()
 	_build_gantries()
-	_build_spiral()
 	_build_flyover()
 	_build_skyline()
 	_build_trees()
@@ -109,6 +112,7 @@ func _compute_corners() -> void:
 func _sample_streets(step: float) -> PackedVector2Array:
 	# Straights between corners joined by true circular arcs.
 	var dense := PackedVector2Array()
+	var mid_dense: Array[int] = []
 	for k in corners:
 		var a: Vector2 = k.c - k.din * k.t
 		var b: Vector2 = k.c + k.dout * k.t
@@ -117,7 +121,17 @@ func _sample_streets(step: float) -> PackedVector2Array:
 		var d := wrapf((b - o).angle() - a0, -PI, PI)
 		var segs := maxi(2, int(absf(d) * k.r / 1.5))
 		for j in range(segs + 1):
+			if j == segs / 2:
+				mid_dense.append(dense.size())
 			dense.append(o + Vector2.from_angle(a0 + d * j / segs) * k.r)
+	var cum := 0.0
+	var cum_at := PackedFloat32Array()
+	for i in range(dense.size()):
+		cum_at.append(cum)
+		cum += dense[i].distance_to(dense[(i + 1) % dense.size()])
+	for ci in range(corners.size()):
+		corners[ci]["si"] = int(round(cum_at[mid_dense[ci]] / step))
+		corners[ci]["h"] = float(CORNER_H[ci])
 	var out := PackedVector2Array()
 	var carry := 0.0
 	var m := dense.size()
@@ -172,8 +186,8 @@ void fragment() {
 
 
 ## --- Flyover: the lap climbs onto an elevated, railed deck through corner 4
-const FLYOVER_H := 8.0
-const FLYOVER_CORNER := 4
+const FLYOVER_H := 14.0  # highway deck height (top of the spiral)
+const SPIRAL_CORNERS := [1, 8]  # first/last corner of the spiral ramp
 var _hprof: PackedFloat32Array = []
 var flyover_range := Vector2i(-1, -1)  # first/last index with height
 
@@ -190,25 +204,55 @@ func _idx2(q: Vector2) -> int:
 
 
 func _compute_heights() -> void:
+	# Linear between corner keyframes, then smoothed (+-30 m) so ramps ease
+	# in and out; the spiral keeps a steady climb.
 	var n := _loop2.size()
-	_hprof.resize(n)
-	_hprof.fill(0.0)
-	var kp: Dictionary = corners[FLYOVER_CORNER - 1]
-	var k: Dictionary = corners[FLYOVER_CORNER]
-	var kn: Dictionary = corners[(FLYOVER_CORNER + 1) % corners.size()]
-	var a: int = _idx2(kp.c + kp.dout * (kp.t + 6.0))   # leave the previous corner...
-	var e: int = _idx2(kn.c - kn.din * (kn.t + 2.0))    # ...down before the next one
-	var up_len := 26  # indices (2 m each): 52 m climb
-	var dn_len := 20  # 40 m descent
-	var span := (e - a + n) % n
-	for j in range(span + 1):
-		var h := FLYOVER_H
-		if j < up_len:
-			h *= smoothstep(0.0, 1.0, float(j) / up_len)
-		elif j > span - dn_len:
-			h *= smoothstep(0.0, 1.0, float(span - j) / dn_len)
-		_hprof[(a + j) % n] = h
-	flyover_range = Vector2i(a, e)
+	var raw := PackedFloat32Array()
+	raw.resize(n)
+	var m := corners.size()
+	for ci in range(m):
+		var k0: Dictionary = corners[ci]
+		var k1: Dictionary = corners[(ci + 1) % m]
+		var s0: int = k0.si
+		var span: int = (int(k1.si) - s0 + n) % n
+		for j in range(span):
+			raw[(s0 + j) % n] = lerpf(k0.h, k1.h, float(j) / maxf(span, 1))
+	for _pass in range(3):
+		var sm := PackedFloat32Array()
+		sm.resize(n)
+		for i in range(n):
+			var acc := 0.0
+			for d in range(-5, 6):
+				acc += raw[(i + d + n) % n]
+			sm[i] = acc / 11.0
+		raw = sm
+	_hprof = raw
+	for i in range(n):
+		if _hprof[i] < 0.08:
+			_hprof[i] = 0.0
+	var first := -1
+	for i in range(n):
+		if _hprof[i] > 0.5 and _hprof[(i - 1 + n) % n] <= 0.5:
+			first = i
+			break
+	flyover_range = Vector2i(first, first)
+
+
+## 2D distance to the nearest ground-level (or elevated) stretch of track.
+func ground_road_distance(q: Vector2) -> float:
+	var best := INF
+	for i in range(0, _loop2.size(), 2):
+		if _hprof[i] < 1.0:
+			best = minf(best, q.distance_squared_to(_loop2[i]))
+	return sqrt(best)
+
+
+func elevated_distance(q: Vector2) -> float:
+	var best := INF
+	for i in range(0, _loop2.size(), 2):
+		if _hprof[i] >= 3.0:
+			best = minf(best, q.distance_squared_to(_loop2[i]))
+	return sqrt(best)
 
 
 func height_at(i: int) -> float:
@@ -273,7 +317,7 @@ func _build_flyover() -> void:
 					var mid := a + Vector3(0, 0.7, 0)
 					cs.transform = Transform3D(Basis(Vector3.UP, atan2(-(b - a).x, -(b - a).z)), mid)
 					body.add_child(cs)
-			if i % 7 == 0 and h0 > 2.0:
+			if i % 12 == 0 and h0 > 2.0 and ground_road_distance(Vector2(a.x, a.z) - n0 * sd * 1.5) > ROAD_WIDTH * 0.5 + 2.0:
 				pillars.append(Transform3D(Basis.from_scale(Vector3(1.1, h0, 1.1)), Vector3(a.x, h0 * 0.5 - 0.6, a.z) - Vector3(n0.x, 0, n0.y) * sd * 1.5))
 		# underside
 		var l0 := Vector3(p0.x - n0.x * edge, h0 - 1.17, p0.y - n0.y * edge)
@@ -325,7 +369,7 @@ func spiral_u(p: Vector3) -> float:
 ## [0, 0] when not on it. Several storeys overlap, so the car's y picks one.
 func spiral_height(p: Vector3) -> Array:
 	var r := Vector2(p.x - SPIRAL_C.x, p.z - SPIRAL_C.y).length()
-	if r > SPIRAL_R_OUT:
+	if not spiral_built or r > SPIRAL_R_OUT:
 		return [0.0, 0.0]
 	var best := 1e9
 	var slope := 0.0
@@ -347,6 +391,8 @@ func spiral_height(p: Vector3) -> Array:
 ## Inside the garage or on its access lane: paved, never "off-road".
 func in_garage(p: Vector3) -> bool:
 	var q := Vector2(p.x, p.z)
+	if not spiral_built:
+		return false
 	if q.distance_to(SPIRAL_C) < SPIRAL_R_OUT + 2.0:
 		return true
 	return absf(q.x - SPIRAL_C.x - SPIRAL_R_MID) < 8.0 and q.y > SPIRAL_C.y - 2.0 and q.y < START_LINE_2D.y
@@ -589,12 +635,18 @@ func _build_gantries() -> void:
 	# Futuristic boulevard: glowing light gantries span the straights every
 	# ~70 m, so speed reads as gates flashing overhead (one draw call).
 	var xf: Array[Transform3D] = []
+	var boards: Array[Transform3D] = []
+	var sign_texts: Array = ["CITY CENTRE  2", "HARBOUR  >", "RING ROAD  1", "EXIT 14  >"]
 	var n := _loop2.size()
 	var half := ROAD_WIDTH * 0.5
 	for i in range(0, n, 35):
 		var p: Vector2 = _loop2[i]
 		var gh := height_at(i)
 		var near := p.distance_to(START_LINE_2D) < 30.0
+		if gh < 0.5 and elevated_distance(p) < 30.0:
+			near = true  # no gantry poking into the overpass deck above
+		if gh > 0.5 and ground_road_distance(p) < 30.0:
+			near = true  # nor posts landing on the road below
 		for k in corners:
 			if p.distance_to(k.c) < k.t + 25.0:
 				near = true
@@ -609,8 +661,21 @@ func _build_gantries() -> void:
 			xf.append(Transform3D(b * Basis.from_scale(Vector3(0.5, 9.0 + gh, 0.5)), Vector3(q.x, (9.0 + gh) * 0.5, q.y)))
 		xf.append(Transform3D(b * Basis.from_scale(Vector3(ROAD_WIDTH + 3.4, 0.4, 0.6)), Vector3(p.x, 9.0 + gh, p.y)))
 		xf.append(Transform3D(b * Basis.from_scale(Vector3(ROAD_WIDTH + 2.0, 0.12, 0.2)), Vector3(p.x, 8.6 + gh, p.y)))
+		if gh > 3.0:
+			# Highway: green direction boards hung on the gantry.
+			for sd2 in [-0.25, 0.25]:
+				var sp: Vector2 = p + perp * sd2 * ROAD_WIDTH
+				boards.append(Transform3D(b * Basis.from_scale(Vector3(8.0, 2.8, 0.25)), Vector3(sp.x, 7.4 + gh, sp.y)))
+				if sign_texts.size() > 0:
+					var tx: String = sign_texts.pop_front()
+					var l := Game.label3d(self, tx, Vector3(sp.x, 7.4 + gh, sp.y) + Vector3(t.x, 0, t.y) * -0.2, Color(0.95, 0.95, 0.9), 96)
+					l.billboard = BaseMaterial3D.BILLBOARD_DISABLED
+					l.rotation.y = yaw
 	gantries = xf.size() / 4
 	_multimesh(BoxMesh.new(), xf, Game.mat(Color(0.45, 0.47, 0.5), 0.5, 0.6), false)
+	highway_signs = boards.size()
+	if boards.size() > 0:
+		_multimesh(BoxMesh.new(), boards, Game.mat(Color(0.05, 0.4, 0.22), 0.6), false)
 
 
 func _build_barriers() -> void:
@@ -619,8 +684,8 @@ func _build_barriers() -> void:
 	var xf: Array[Transform3D] = []
 	var half := ROAD_WIDTH * 0.5
 	for k in corners:
-		if k.deg < 30.0:
-			continue
+		if k.deg < 30.0 or k.h > 0.5:
+			continue  # elevated corners have their own guard rails
 		var kc: Vector2 = k.c
 		var kdin: Vector2 = k.din
 		var kdout: Vector2 = k.dout
@@ -647,7 +712,7 @@ func _build_barriers() -> void:
 			var z := Vector3(seg.x, 0, seg.y) / ln
 			var x := Vector3.UP.cross(z)
 			var mid := (p0 + p1) * 0.5
-			xf.append(Transform3D(Basis(x * 0.55, Vector3.UP * 0.85, z * (ln + 0.05)), Vector3(mid.x, 0.42 + height_at(_idx2(mid)), mid.y)))
+			xf.append(Transform3D(Basis(x * 0.55, Vector3.UP * 0.85, z * (ln + 0.05)), Vector3(mid.x, 0.42, mid.y)))
 	barriers = xf.size()
 	var sh := Shader.new()
 	sh.code = """
@@ -730,23 +795,25 @@ func _build_drift_zones() -> void:
 	var bars: Array[Transform3D] = []
 	for ki in range(corners.size()):
 		var k: Dictionary = corners[ki]
-		if k.r < 40.0 or k.deg < 60.0 or ki == FLYOVER_CORNER:
-			continue  # only the big sweepers (not on the flyover deck)
+		if k.r < 40.0 or k.deg < 60.0:
+			continue  # only the big sweepers (highway ones too: gates stand on the deck)
 		var a: Vector2 = k.c - k.din * (k.t + 8.0)
 		var b: Vector2 = k.c + k.dout * (k.t + 8.0)
-		var i0 := nearest_index(Vector3(a.x, 0, a.y))
-		var i1 := nearest_index(Vector3(b.x, 0, b.y))
+		var kh: float = height_at(k.si)
+		var i0 := nearest_index(Vector3(a.x, kh, a.y))
+		var i1 := nearest_index(Vector3(b.x, kh, b.y))
 		drift_zones.append([i0, i1])
-		for e in [[a, k.din], [b, k.dout]]:
+		for e in [[a, k.din, height_at(i0)], [b, k.dout, height_at(i1)]]:
 			var at: Vector2 = e[0]
 			var dir: Vector2 = e[1]
+			var gy: float = e[2]
 			var perp := Vector2(-dir.y, dir.x)
 			for sd in [-1.0, 1.0]:
 				var pp: Vector2 = at + perp * sd * (ROAD_WIDTH * 0.5 + 0.6)
-				posts.append(Transform3D(Basis.from_scale(Vector3(0.35, 7.5, 0.35)), Vector3(pp.x, 3.75, pp.y)))
+				posts.append(Transform3D(Basis.from_scale(Vector3(0.35, 7.5, 0.35)), Vector3(pp.x, 3.75 + gy, pp.y)))
 			var yaw := atan2(-dir.x, -dir.y)
-			bars.append(Transform3D(Basis(Vector3.UP, yaw) * Basis.from_scale(Vector3(ROAD_WIDTH + 1.5, 0.35, 0.3)), Vector3(at.x, 7.5, at.y)))
-		var lbl := Game.label3d(self, "DRIFT ZONE  x2", Vector3(a.x, 8.5, a.y), Color(1.0, 0.5, 0.95), 64)
+			bars.append(Transform3D(Basis(Vector3.UP, yaw) * Basis.from_scale(Vector3(ROAD_WIDTH + 1.5, 0.35, 0.3)), Vector3(at.x, 7.5 + gy, at.y)))
+		var lbl := Game.label3d(self, "DRIFT ZONE  x2", Vector3(a.x, 8.5 + height_at(i0), a.y), Color(1.0, 0.5, 0.95), 64)
 		lbl.rotation.y = atan2(-k.din.x, -k.din.y) + PI
 	posts.append_array(bars)
 	_multimesh(BoxMesh.new(), posts, gate_mat, false)
@@ -761,14 +828,19 @@ func in_drift_zone(idx: int) -> bool:
 	return false
 
 
-func nearest_index(p: Vector3, hint := -1, window := 40) -> int:
+## Nearest track sample. The track overlaps itself at different heights (the
+## spiral, the overpass), so height counts too unless flat is asked for.
+func nearest_index(p: Vector3, hint := -1, window := 40, flat := false) -> int:
 	var q := Vector2(p.x, p.z)
 	var n := _loop2.size()
 	var best := 0
 	var best_d := INF
+	var useh := not flat and _hprof.size() == n
 	if hint < 0:
 		for i in range(n):
 			var d := q.distance_squared_to(_loop2[i])
+			if useh:
+				d += pow(p.y - _hprof[i], 2.0) * 4.0
 			if d < best_d:
 				best_d = d
 				best = i
@@ -776,6 +848,8 @@ func nearest_index(p: Vector3, hint := -1, window := 40) -> int:
 		for k in range(-window / 4, window):
 			var i := (hint + k + n) % n
 			var d := q.distance_squared_to(_loop2[i])
+			if useh:
+				d += pow(p.y - _hprof[i], 2.0) * 4.0
 			if d < best_d:
 				best_d = d
 				best = i
@@ -941,7 +1015,7 @@ void fragment() {
 	var xw := PackedVector2Array()
 	var xd := PackedVector2Array()
 	for k in corners:
-		if k.deg > SHARP_DEG and xw.size() < 12:
+		if k.deg > SHARP_DEG and xw.size() < 12 and k.h < 0.5:
 			xw.append(k.c - k.din * (k.t + 6.0))
 			xd.append(k.din)
 	while xw.size() < 12:
@@ -1532,7 +1606,7 @@ func _build_apex_pads() -> void:
 			continue
 		var at: Vector2 = k.apex + k.inward * 3.6
 		var dir: Vector2 = (k.din + k.dout).normalized()
-		var p3 := Vector3(at.x, 0.055 + height_at(_idx2(at)), at.y)
+		var p3 := Vector3(at.x, 0.055 + height_at(k.si), at.y)
 		var d3 := Vector3(dir.x, 0, dir.y)
 		apexes.append([p3, d3])
 		xf.append(Transform3D(Basis(Vector3.UP, atan2(-d3.x, -d3.z)), p3))

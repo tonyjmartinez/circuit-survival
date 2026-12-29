@@ -49,16 +49,15 @@ func _physics_process(_dt: float) -> void:
 			place(main.world.point_at(ci) + Vector3(0, 0.05 + main.world.height_at(ci), 0), atan2(-ct.x, -ct.z))
 		215:
 			shot("corner")
-			var w = main.world
-			var u := TAU * 1.15
-			var sp: Vector3 = Vector3(w.SPIRAL_C.x, 0, w.SPIRAL_C.y) + Vector3(cos(u), 0, -sin(u)) * w.SPIRAL_R_MID
-			var tg := Vector3(-sin(u), 0, -cos(u))
-			place(sp + Vector3(0, u / TAU * w.SPIRAL_PITCH + 0.05, 0), atan2(-tg.x, -tg.z))
-			main.car.velocity = tg * 10.0
+			var sk: Dictionary = main.world.corners[6]  # on the spiral ramp, second lap
+			var si2: int = sk.si - 6
+			var stg2: Vector3 = main.world.tangent_at(si2)
+			place(main.world.point_at(si2) + Vector3(0, main.world.height_at(si2) + 0.05, 0), atan2(-stg2.x, -stg2.z))
+			main.car.velocity = stg2 * 10.0
 		219:
 			shot("spiral")
 			var fr: Vector2i = main.world.flyover_range
-			var fi: int = fr.x + 34
+			var fi: int = main.world.corners[10].si - 40  # highway
 			var ft: Vector3 = main.world.tangent_at(fi)
 			place(main.world.point_at(fi) + Vector3(0, main.world.height_at(fi) + 0.05, 0), atan2(-ft.x, -ft.z))
 			main.car.velocity = ft * 20.0

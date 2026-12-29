@@ -163,9 +163,9 @@ func _set_hud(on: bool) -> void:
 func _toggle_help() -> void:
 	_help.visible = not _help.visible
 	if DisplayServer.is_touchscreen_available():
-		_help.text = "Hold DRIVE to go. Left stick: steer (pull down to back up) - turn in hard at speed to drift the sweepers\nE-BRAKE: tap it into the tight hairpins (orange E-BRAKE boards) to swing the car round\nSPIRAL GARAGE: the tower across the start straight - drift up 4 storeys. HOP OUT to walk"
+		_help.text = "Hold DRIVE to go. Left stick: steer (pull down to back up) - turn in hard at speed to drift the sweepers\nE-BRAKE: tap it into the two tight right-handers (orange E-BRAKE boards) to swing the car round\nThe lap drifts up a SPIRAL RAMP onto the elevated highway. HOP OUT to walk"
 	else:
-		_help.text = "Hold W to drive     A / D steer: turn in hard at speed to drift the sweepers     S  brake / back up\nSPACE  e-brake: tap it into the tight hairpins (orange E-BRAKE boards)     SPIRAL GARAGE: tower across the start straight\nE  hop out / in     R  back on track     M  music     Q  graphics     Esc  pause"
+		_help.text = "Hold W to drive     A / D steer: turn in hard at speed to drift the sweepers     S  brake / back up\nSPACE  e-brake: tap it into the two tight right-handers (orange E-BRAKE boards)     SPIRAL RAMP up to the highway on every lap\nE  hop out / in     R  back on track     M  music     Q  graphics     Esc  pause"
 	_help.text += "\n\nDrift to score: longer drifts climb the multiplier; only a real smash loses it.\nKeep drifting to build FLOW - a faster car and a golden trail. Scrapes cost a little flow. Straighten out of a long drift for a boost - sparks go blue, orange, pink as it charges.\nCross the glowing chevron pads on the inside of corners while drifting for an APEX BOOST.\nDrive into the glowing RACE arch to start a race - your drift score pays bonus planks.\nPlace well to win planks, then stop on a blue plate in the stunt park to build ramps and boosts.\nSpend planks at the GARAGE to upgrade engine, tyres and nitro."
 
 

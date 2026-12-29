@@ -18,7 +18,7 @@ planks, build ramps and boost pads, then launch off what you built.
 Progress saves automatically (`user://save_v3.json`, IndexedDB on web).
 
 ## Controls
-Hold W (or DRIVE on touch) to drive and steer with A/D (left stick); turn in hard at speed to drift the sweepers. Space (E-BRAKE) is for the tight hairpins marked with orange boards. S (stick down) brakes and backs up. Drive up the Spiral Garage (the tower across the start straight from home); the race lap climbs an elevated flyover.
+Hold W (or DRIVE on touch) to drive and steer with A/D (left stick); turn in hard at speed to drift the sweepers. Space (E-BRAKE) is for the two tight corners marked with orange boards. S (stick down) brakes and backs up. Each lap drifts up a two-level spiral ramp onto an elevated highway, which comes back down over the start straight.
 R resets the car onto the track (also automatic mid-race if you're stuck or far off-road).
 | | Keyboard | Touch (landscape) |
 |---|---|---|

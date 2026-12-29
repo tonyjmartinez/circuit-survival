@@ -9,12 +9,15 @@ var follow_heading := true
 var dist := 8.6
 var height := 3.9
 var shake := 0.0
+var base_fov := 72.0
+var _cam_y := 0.0
 
 
 func snap() -> void:
 	if target == null:
 		return
 	global_position = _desired()
+	_cam_y = global_position.y
 	look_at(_focus(), Vector3.UP)
 
 
@@ -40,8 +43,15 @@ func _physics_process(dt: float) -> void:
 		if v.length() > 4.0:
 			want = lerp_angle(want, atan2(-v.x, -v.z), 0.65)
 		yaw = lerp_angle(yaw, want, 1.0 - exp(-3.0 * dt))
-	global_position = global_position.lerp(_desired(), 1.0 - exp(-8.0 * dt))
+	# Height follows a little slower than the ground plane, so ramps, the
+	# spiral and kerbs don't jolt the view; FOV opens up with speed.
+	var d := _desired()
+	_cam_y = lerpf(_cam_y if _cam_y != 0.0 else d.y, d.y, 1.0 - exp(-4.0 * dt))
+	var flat := global_position.lerp(d, 1.0 - exp(-8.0 * dt))
+	global_position = Vector3(flat.x, _cam_y, flat.z)
 	look_at(_focus(), Vector3.UP)
+	var spd: float = Vector2(target.velocity.x, target.velocity.z).length() if "velocity" in target else 0.0
+	fov = lerpf(fov, base_fov + clampf((spd - 12.0) * 0.45, 0.0, 12.0), 1.0 - exp(-2.0 * dt))
 	if shake > 0.0:
 		shake = maxf(0.0, shake - dt * 2.5)
 		var s := shake * shake * 0.6
